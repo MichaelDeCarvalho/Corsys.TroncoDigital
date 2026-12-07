@@ -75,6 +75,7 @@ def build_extracted_prerequisites() -> dict[str, str]:
     m_acc = source("202609080008_post_v31_accounting_domain")
     m_tz = source("v35_tenant_timezone_financial_dates")
     m_m03 = source("v35_m03_accounting_books_and_dre")
+    m_draft_acct = source("v35_m03_draft_accounting_account_command")
 
     return {
         "fn_set_updated_at": function(m_found, "private", "set_updated_at"),
@@ -82,10 +83,12 @@ def build_extracted_prerequisites() -> dict[str, str]:
         "tbl_accounting_accounts": table(m_acc, "accounting_accounts"),
         "tbl_fin_acc_mappings": table(m_acc, "financial_account_accounting_mappings"),
         "fn_prevent_pub_struct": function(m_acc, "private", "prevent_published_accounting_structure_mutation"),
+        "fn_validate_fin_acc_map": function(m_acc, "private", "validate_financial_account_mapping"),
         "fn_plan_for_date": function(m_acc, "private", "accounting_plan_for_date"),
         "fn_valid_tz": function(m_tz, "private", "is_valid_iana_timezone"),
         "fn_tenant_date_at": function(m_tz, "private", "tenant_current_date_at"),
         "m03_migration": m_m03,
+        "m03_draft_account_migration": m_draft_acct,
     }
 
 
@@ -244,7 +247,18 @@ def run_pg_gate() -> None:
         {parts['tbl_accounting_accounts']}
         {parts['tbl_fin_acc_mappings']}
         {parts['fn_prevent_pub_struct']}
+        {parts['fn_validate_fin_acc_map']}
         {parts['fn_plan_for_date']}
+
+        create trigger financial_account_accounting_mappings_validate
+        before insert or update on public.financial_account_accounting_mappings
+        for each row execute function private.validate_financial_account_mapping();
+
+        revoke all on public.accounting_accounts from anon, authenticated;
+        alter table public.accounting_accounts enable row level security;
+        grant select on public.accounting_accounts to authenticated;
+        create policy accounting_accounts_select on public.accounting_accounts
+        for select to authenticated using (private.has_permission(organization_id, 'finance.read'));
 
         create table public.audit_logs (
           id uuid primary key default gen_random_uuid(),
@@ -519,6 +533,12 @@ def run_pg_gate() -> None:
 
     sql("begin;\n" + parts["m03_migration"] + "\ncommit;")
 
+    draft_acct_check = "select to_regprocedure('public.create_draft_accounting_account_idempotent(uuid,uuid,uuid,text,text,text,text,text,text)') is not null;"
+    draft_rb_out = sql("begin;\n" + parts["m03_draft_account_migration"] + "\n" + draft_acct_check + "\nrollback;\n" + draft_acct_check)
+    assert draft_rb_out.splitlines() == ["t", "f"], f"Draft account migration rollback failed: {draft_rb_out}"
+
+    sql("begin;\n" + parts["m03_draft_account_migration"] + "\ncommit;")
+
     # 2. Seed published plan on Loja A, draft plan for role-mapping tests, accounts & financial account
     plan_a = uid(100)
     plan_draft = uid(101)
@@ -598,6 +618,64 @@ def run_pg_gate() -> None:
     # Publish plan_a; further role mapping mutations blocked with 55000
     sql(f"update public.accounting_plans set status = 'published', published_at = now() where id = '{plan_a}';")
     sql(as_actor(user_admin_a) + f"select public.set_accounting_plan_role_mapping_idempotent('{org_a}','{plan_a}','member_receivable_control','{acc_bank}','{acc_mem_rec}','After publish','rk-pub');", "55000")
+
+    # 3b. Draft analytic account registration governance (Issue #89)
+    grp_pat_draft = uid(350)
+    sec_rev_draft = uid(351)
+    sec_exp_draft = uid(352)
+    sql(
+        f"""
+        insert into public.accounting_accounts (id, organization_id, accounting_plan_id, code, description, nature, row_type, operational_classification, active) values
+          ('{grp_pat_draft}', '{org_a}', '{plan_draft}', '5', 'CONTAS PATRIMONIAIS / FORA DO DRE', 'patrimonial', 'group', null, true),
+          ('{sec_rev_draft}', '{org_a}', '{plan_draft}', '1.01', 'RECEITAS DE ANUIDADES', 'revenue', 'section', null, true),
+          ('{sec_exp_draft}', '{org_a}', '{plan_draft}', '3.01', 'DESPESAS ADMINISTRATIVAS', 'expense', 'section', null, true);
+        """
+    )
+
+    # Direct table write remains blocked for authenticated users (RLS + revoked INSERT)
+    sql(as_actor(user_admin_a) + f"insert into public.accounting_accounts(organization_id,accounting_plan_id,code,description,nature,row_type,active) values('{org_a}','{plan_draft}','5.99.999','Bypass','patrimonial','analytic',true);", "42501")
+
+    # Permission & A/B tenant isolation checks
+    sql(as_actor(None) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'Conta bancaria','da-anon');", "42501")
+    sql(as_actor(user_viewer) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'Conta bancaria','da-viewer');", "42501")
+    sql(as_actor(user_admin_b) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'Conta bancaria','da-cross');", "42501")
+
+    # Published plan immutability (55000)
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_a}',null,'5.03.001','Banco Publicado','patrimonial',null,'Tentativa em publicado','da-pub');", "55000")
+
+    # Incompatible hierarchy, nature, operational classification, and invalid params
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{acc_draft_ctrl}','1.1.02.01.01','Filha de analitica','patrimonial',null,'Hierarquia invalida','da-analytic-parent');", "23514")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{sec_rev_draft}','1.01.099','Banco sob receita','patrimonial',null,'Natureza divergente','da-nature-mismatch');", "23514")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','9.03.001','Prefixo errado','patrimonial',null,'Prefixo divergente','da-prefix');", "23514")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}',null,'5.03.001','Sem pai estrutural','patrimonial',null,'Pai obrigatorio','da-missing-parent');", "23514")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{acc_bank}','1.1.01.01.01','Pai outro plano','patrimonial',null,'Pai fora do plano','da-foreign-parent');", "23503")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Patrimonial com DRE','patrimonial','fixed','Classificacao indevida','da-bad-class-pat');", "23514")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{sec_rev_draft}','1.01.002','Receita fixa invalida','revenue','fixed','Classificacao indevida','da-bad-class-rev');", "23514")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{sec_exp_draft}','3.01.001','Despesa recorrente invalida','expense','recurring','Classificacao indevida','da-bad-class-exp');", "23514")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.ABC','Codigo invalido','patrimonial',null,'Codigo alfanumerico','da-bad-code');", "22023")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'ok','da-short-reason');", "22023")
+
+    # Valid patrimonial analytic account registration + idempotent replay + conflict + audit log
+    new_bank_acc_1 = sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'Conta patrimonial para banco principal','da-bank-1');")
+    new_bank_acc_2 = sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'Conta patrimonial para banco principal','da-bank-1');")
+    assert new_bank_acc_1 == new_bank_acc_2 and new_bank_acc_1, "Draft account idempotent replay mismatch"
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.002','Outra Descricao','patrimonial',null,'Payload divergente','da-bank-1');", "40001")
+
+    # Duplicate code blocked with 23505
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Duplicado','patrimonial',null,'Codigo duplicado','da-dup-code');", "23505")
+
+    # Verify transactional audit entry
+    audit_count = sql(f"select count(*) from public.audit_logs where organization_id = '{org_a}' and action = 'accounting_plan.draft_account_created' and entity_id = '{new_bank_acc_1}' and reason = 'Conta patrimonial para banco principal';")
+    assert audit_count == "1", f"Expected 1 draft account audit entry, got {audit_count}"
+
+    # Valid revenue analytic account registration + subsequent financial account mapping check
+    new_rev_acc = sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{sec_rev_draft}','1.01.002','Taxa Extraordinaria','revenue','ad_hoc','Receita eventual aprovada','da-rev-1');")
+    assert new_rev_acc, "Expected new revenue analytic account UUID"
+
+    # Map fin_bank on plan_draft to the newly created patrimonial analytic account (must succeed)
+    sql(f"insert into public.financial_account_accounting_mappings (id, organization_id, accounting_plan_id, financial_account_id, accounting_account_id) values ('{uid(401)}', '{org_a}', '{plan_draft}', '{fin_bank}', '{new_bank_acc_1}');")
+    # Mapping fin_unmapped to the revenue analytic account must fail with 23514
+    sql(f"insert into public.financial_account_accounting_mappings (id, organization_id, accounting_plan_id, financial_account_id, accounting_account_id) values ('{uid(402)}', '{org_a}', '{plan_draft}', '{fin_unmapped}', '{new_rev_acc}');", "23514")
 
     # 4. Seed balanced double-entry facts across 2026-09 (opening/prior) and 2026-10 (current)
     sql(
@@ -679,7 +757,7 @@ def run_pg_gate() -> None:
 if __name__ == "__main__":
     if "--self-test-extract" in sys.argv:
         extracted = build_extracted_prerequisites()
-        assert len(extracted) == 9 and all(v for v in extracted.values())
-        print("PASS self-test-extract (9 SQL artifacts extracted cleanly)")
+        assert len(extracted) == 11 and all(v for v in extracted.values())
+        print("PASS self-test-extract (11 SQL artifacts extracted cleanly)")
     else:
         run_pg_gate()

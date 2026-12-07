@@ -105,4 +105,181 @@ describe('Accounting plan draft UI',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Atualizar planos'}))
   await waitFor(()=>expect(screen.getByRole('button',{name:'Criar rascunho'})).not.toBeDisabled())
  })
+
+ it('displays pre-publication pendencies and patrimonial governance guidance on draft plans',async()=>{
+  const {client}=mock()
+  render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByRole('heading',{name:'Pendências de configuração antes da publicação'})
+  expect(screen.getByText(/1 de 1 categorias financeiras ativas/i)).toBeInTheDocument()
+  expect(screen.getByText(/1 de 1 contas financeiras ativas/i)).toBeInTheDocument()
+  expect(screen.getByText(/8 de 8 papéis estruturais \(Anexo III\)/i)).toBeInTheDocument()
+  expect(screen.getByText(/não mapeie caixa ou bancos em contas de bens ou tributos/i)).toBeInTheDocument()
+ })
+
+ it('hides draft analytic account creation and pendency panel on published plans',async()=>{
+  const {client}=mock('published')
+  render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByText(/Plano publicado — somente leitura/)
+  expect(screen.queryByRole('form',{name:'Cadastrar conta analítica no rascunho'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading',{name:'Pendências de configuração antes da publicação'})).not.toBeInTheDocument()
+ })
+
+ it('registers a patrimonial analytic account in draft and allows mapping a financial account right after',async()=>{
+  const groupPatrimonial='55555555-5555-4555-8555-555555555555'
+  const createdBankAccount='66666666-6666-4666-8666-666666666666'
+  const mappingId='77777777-7777-4777-8777-777777777777'
+  const accounts:Record<string,unknown>[]=[
+   {id:revenue,organization_id:'org',accounting_plan_id:plan,code:'1.1',description:'Receita mensalidade',row_type:'analytic',nature:'revenue',operational_classification:'recurring',active:true,parent_account_id:null},
+   {id:groupPatrimonial,organization_id:'org',accounting_plan_id:plan,code:'5',description:'CONTAS PATRIMONIAIS / FORA DO DRE',row_type:'group',nature:'patrimonial',operational_classification:null,active:true,parent_account_id:null},
+  ]
+  const cashMappings:Record<string,unknown>[]=[]
+  const rows:Record<string,unknown[]>={
+   accounting_plans:[{id:plan,organization_id:'org',name:'Plano 2032',status:'draft',valid_from:'2032-01-01',valid_to:'2032-12-31'}],
+   accounting_plan_templates:[{id:uuid,name:'Plano padrão Corsys',version:1,active:true}],
+   financial_categories:[{id:cat,organization_id:'org',name:'Mensalidade',domain:'member_receivable',active:true}],
+   financial_accounts:[{id:uuid,organization_id:'org',name:'Banco Principal',active:true}],
+   accounting_accounts:accounts,
+   financial_category_account_mappings:[],
+   financial_account_accounting_mappings:cashMappings,
+   accounting_plan_role_mappings:[],
+  }
+  const from=vi.fn((table:string)=>{
+   const chain={select:()=>chain,eq:()=>chain,order:()=>chain,limit:()=>chain,abortSignal:()=>Promise.resolve({data:[...(rows[table]??[])],error:null})}
+   return chain
+  })
+  const rpc=vi.fn(async(name:string,args:Record<string,unknown>)=>{
+   if(name==='create_draft_accounting_account_idempotent'){
+    accounts.push({
+     id:createdBankAccount,organization_id:'org',accounting_plan_id:plan,
+     code:args.p_code,description:args.p_description,nature:args.p_nature,
+     row_type:'analytic',operational_classification:args.p_operational_classification,
+     active:true,parent_account_id:args.p_parent_account_id,
+    })
+    return {data:createdBankAccount,error:null}
+   }
+   if(name==='set_draft_accounting_mapping'){
+    cashMappings.push({id:mappingId,organization_id:'org',accounting_plan_id:plan,financial_account_id:args.p_source_id,accounting_account_id:args.p_accounting_account_id})
+    return {data:mappingId,error:null}
+   }
+   return {data:uuid,error:null}
+  })
+  const client={from,rpc} as unknown as SupabaseClient
+
+  render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByRole('form',{name:'Cadastrar conta analítica no rascunho'})
+
+  fireEvent.change(screen.getByLabelText('Conta pai estrutural'),{target:{value:groupPatrimonial}})
+  fireEvent.change(screen.getByLabelText('Código da conta analítica'),{target:{value:'5.03.001'}})
+  fireEvent.change(screen.getByLabelText('Descrição da conta'),{target:{value:'Banco Conta Movimento'}})
+  fireEvent.change(screen.getByLabelText('Justificativa do cadastro'),{target:{value:'Conta patrimonial própria para conta bancária'}})
+  fireEvent.submit(screen.getByRole('form',{name:'Cadastrar conta analítica no rascunho'}))
+
+  await screen.findByText('Conta analítica cadastrada no rascunho. Histórico atualizado.')
+  expect(rpc).toHaveBeenCalledWith('create_draft_accounting_account_idempotent',expect.objectContaining({
+   p_organization_id:'org',
+   p_accounting_plan_id:plan,
+   p_parent_account_id:groupPatrimonial,
+   p_code:'5.03.001',
+   p_description:'Banco Conta Movimento',
+   p_nature:'patrimonial',
+   p_operational_classification:null,
+   p_reason:'Conta patrimonial própria para conta bancária',
+   p_idempotency_key:expect.any(String),
+  }))
+
+  // Now map Banco Principal to the newly registered patrimonial account
+  await screen.findByText('5.03.001')
+  fireEvent.change(screen.getByLabelText('Tipo de origem'),{target:{value:'financial_account'}})
+  fireEvent.change(screen.getByLabelText('Cadastro da Loja'),{target:{value:uuid}})
+  fireEvent.change(screen.getByLabelText('Conta contábil analítica compatível'),{target:{value:createdBankAccount}})
+  fireEvent.change(screen.getByLabelText('Motivo do vínculo'),{target:{value:'Vincular conta bancária à conta patrimonial própria'}})
+  fireEvent.submit(screen.getByRole('form',{name:'Configurar vínculo contábil'}))
+
+  await screen.findByText('Plano ou vínculo salvo. Histórico atualizado.')
+  expect(rpc).toHaveBeenCalledWith('set_draft_accounting_mapping',expect.objectContaining({
+   p_organization_id:'org',
+   p_accounting_plan_id:plan,
+   p_kind:'financial_account',
+   p_source_id:uuid,
+   p_accounting_account_id:createdBankAccount,
+   p_expected_account_id:null,
+  }))
+ })
+
+ it('blocks incompatible hierarchy client-side and surfaces duplicate code, permission, and published errors',async()=>{
+  const groupPatrimonial='55555555-5555-4555-8555-555555555555'
+  const rows:Record<string,unknown[]>={
+   accounting_plans:[{id:plan,organization_id:'org',name:'Plano 2032',status:'draft',valid_from:'2032-01-01',valid_to:'2032-12-31'}],
+   accounting_plan_templates:[{id:uuid,name:'Plano padrão Corsys',version:1,active:true}],
+   financial_categories:[{id:cat,organization_id:'org',name:'Mensalidade',domain:'member_receivable',active:true}],
+   financial_accounts:[{id:uuid,organization_id:'org',name:'Banco',active:true}],
+   accounting_accounts:[
+    {id:groupPatrimonial,organization_id:'org',accounting_plan_id:plan,code:'5',description:'CONTAS PATRIMONIAIS',row_type:'group',nature:'patrimonial',operational_classification:null,active:true,parent_account_id:null},
+   ],
+   financial_category_account_mappings:[],
+   financial_account_accounting_mappings:[],
+   accounting_plan_role_mappings:[],
+  }
+  const from=vi.fn((table:string)=>{
+   const chain={select:()=>chain,eq:()=>chain,order:()=>chain,limit:()=>chain,abortSignal:()=>Promise.resolve({data:rows[table],error:null})}
+   return chain
+  })
+  const rpc=vi.fn()
+   .mockResolvedValueOnce({data:null,error:{code:'23505'}})
+   .mockResolvedValueOnce({data:null,error:{code:'42501'}})
+   .mockResolvedValueOnce({data:null,error:{code:'55000'}})
+   .mockResolvedValueOnce({data:null,error:{code:'PT409'}})
+  const client={from,rpc} as unknown as SupabaseClient
+
+  render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByRole('form',{name:'Cadastrar conta analítica no rascunho'})
+
+  // Invalid prefix relative to parent '5'
+  fireEvent.change(screen.getByLabelText('Conta pai estrutural'),{target:{value:groupPatrimonial}})
+  fireEvent.change(screen.getByLabelText('Código da conta analítica'),{target:{value:'1.03.001'}})
+  fireEvent.change(screen.getByLabelText('Descrição da conta'),{target:{value:'Prefixo errado'}})
+  fireEvent.change(screen.getByLabelText('Justificativa do cadastro'),{target:{value:'Teste de hierarquia'}})
+  fireEvent.submit(screen.getByRole('form',{name:'Cadastrar conta analítica no rascunho'}))
+  await screen.findByText(/O código da conta deve iniciar com "5\."/)
+  expect(rpc).not.toHaveBeenCalled()
+
+  // Server 23505 duplicate code
+  fireEvent.change(screen.getByLabelText('Código da conta analítica'),{target:{value:'5.03.001'}})
+  fireEvent.submit(screen.getByRole('form',{name:'Cadastrar conta analítica no rascunho'}))
+  await screen.findByText('Já existe uma conta contábil com este código neste plano. Informe um código único.')
+
+  // Server 42501 permission denied
+  fireEvent.submit(screen.getByRole('form',{name:'Cadastrar conta analítica no rascunho'}))
+  await screen.findByText('Acesso negado para alterar o plano contábil.')
+
+  // Server 55000 published plan immutability
+  fireEvent.submit(screen.getByRole('form',{name:'Cadastrar conta analítica no rascunho'}))
+  await screen.findByText('O plano publicado é imutável. Crie um sucessor.')
+
+  // Server PT409 concurrency conflict locks form until refresh
+  fireEvent.submit(screen.getByRole('form',{name:'Cadastrar conta analítica no rascunho'}))
+  await screen.findByText('Conflito concorrente ao cadastrar a conta. Atualize os planos antes de tentar novamente.')
+  expect(screen.getByRole('button',{name:'Cadastrar conta analítica'})).toBeDisabled()
+ })
+
+ it('reconciles uncertain draft account registration with identical idempotency key',async()=>{
+  const {client,rpc}=mock()
+  rpc.mockRejectedValueOnce(new Error('network'))
+  render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByRole('form',{name:'Cadastrar conta analítica no rascunho'})
+
+  // Plan has no patrimonial structural parent in default mock, so root patrimonial account is allowed
+  fireEvent.change(screen.getByLabelText('Código da conta analítica'),{target:{value:'5.03.001'}})
+  fireEvent.change(screen.getByLabelText('Descrição da conta'),{target:{value:'Caixa Geral'}})
+  fireEvent.change(screen.getByLabelText('Justificativa do cadastro'),{target:{value:'Cadastro para caixa'}})
+  fireEvent.submit(screen.getByRole('form',{name:'Cadastrar conta analítica no rascunho'}))
+
+  await screen.findByRole('button',{name:'Verificar envio'})
+  expect(screen.getByRole('button',{name:'Cadastrar conta analítica'})).toBeDisabled()
+  fireEvent.click(screen.getByRole('button',{name:'Verificar envio'}))
+  await waitFor(()=>expect(rpc).toHaveBeenCalledTimes(2))
+  expect(rpc.mock.calls[1]).toEqual(rpc.mock.calls[0])
+  expect(rpc.mock.calls[0][0]).toBe('create_draft_accounting_account_idempotent')
+  await screen.findByText('Conta analítica cadastrada no rascunho. Histórico atualizado.')
+ })
 })
