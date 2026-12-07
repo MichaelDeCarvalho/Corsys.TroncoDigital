@@ -463,15 +463,21 @@ def main() -> None:
     assert sql(f"select plan_version_id from public.saas_subscriptions where id = '{sub_a}';") == v_pro
     print("PASS Entrega A express hiring, prospective plan transition & historical price terms")
 
-    inv1 = sql(f"begin; {caller(master, 'aal2')} select public.issue_saas_manual_invoice('{org_a}', '2026-11-01'::date, '2026-11-10'::date, 'Mensalidade Novembro', 'k-inv-1'); commit;")
-    pay1 = sql(f"begin; {caller(master, 'aal2')} select public.register_saas_payment_idempotent('{org_a}', '2026-11-12T12:00:00Z'::timestamptz, 100.00, 'pix', 'PIX-001', '[]'::jsonb, 'k-pay-1'); commit;")
+    # Bill the competence of the applied upgrade, not a fixed historical month.
+    # Historical price terms must remain valid for their original competence.
+    billing_month = sql(f"select effective_at::date from public.saas_scheduled_subscription_changes where id = '{sched_id}';")
+    assert sql(f"select unit_price::text from public.saas_subscription_price_terms where subscription_id = '{sub_a}' and effective_from = '{billing_month}'::date;") == "180.00"
+    inv1 = sql(f"begin; {caller(master, 'aal2')} select public.issue_saas_manual_invoice('{org_a}', '{billing_month}'::date, ('{billing_month}'::date + 9), 'Mensalidade QA apos upgrade', 'k-inv-1'); commit;")
+    assert sql(f"select amount_due::text from public.saas_invoices where id = '{inv1}';") == "180.00"
+    pay1 = sql(f"begin; {caller(master, 'aal2')} select public.register_saas_payment_idempotent('{org_a}', now(), 100.00, 'pix', 'PIX-001', '[]'::jsonb, 'k-pay-1'); commit;")
     alloc1 = sql(f"begin; {caller(master, 'aal2')} select public.allocate_saas_payment_idempotent('{org_a}', '{pay1}', '{inv1}', 100.00, 'k-alloc-1'); commit;")
     sql(f"begin; {caller(master, 'aal2')} select public.void_saas_invoice_idempotent('{org_a}', '{inv1}', 'Tentativa com alocacao ativa', 'k-void-blk'); commit;", succeeds=False, error_code="55000")
     sql(f"begin; {caller(master, 'aal2')} select public.reverse_saas_payment_allocation_idempotent('{org_a}', '{alloc1}', 'Estorno alocacao teste', 'k-rev-a1'); commit;")
     sql(f"begin; {caller(master, 'aal2')} select public.apply_saas_invoice_adjustment_idempotent('{org_a}', '{inv1}', 'manual_decrease', -30.00, 'Desconto aprovado', 'k-adj-1'); commit;")
     assert sql(f"select amount_open::text from public.v_saas_invoice_balances where id = '{inv1}';") == "150.00"
-    agr1 = sql(f"begin; {caller(master, 'aal2')} select public.record_saas_payment_agreement_idempotent('{org_a}', array['{inv1}'::uuid], '[{{\"due_date\":\"2026-12-10\",\"amount\":150.00}}]'::jsonb, 'Acordo 0% encargos', 'k-agr-1'); commit;")
-    fisc1 = sql(f"begin; {caller(master, 'aal2')} select public.register_saas_fiscal_document_idempotent('{org_a}', '{inv1}', 'nfse', 'issued', 'NFSE-1', 'PREF-1', '2026-11-12T12:00:00Z'::timestamptz, 'k-fisc-1'); commit;")
+    agreement_due = sql("select (current_date + interval '1 month')::date;")
+    agr1 = sql(f"begin; {caller(master, 'aal2')} select public.record_saas_payment_agreement_idempotent('{org_a}', array['{inv1}'::uuid], '[{{\"due_date\":\"{agreement_due}\",\"amount\":150.00}}]'::jsonb, 'Acordo 0% encargos', 'k-agr-1'); commit;")
+    fisc1 = sql(f"begin; {caller(master, 'aal2')} select public.register_saas_fiscal_document_idempotent('{org_a}', '{inv1}', 'nfse', 'issued', 'NFSE-1', 'PREF-1', now(), 'k-fisc-1'); commit;")
     assert UUID_RE.match(agr1) and UUID_RE.match(fisc1)
     summary = json.loads(sql(f"begin; {caller(master, 'aal2')} select public.read_master_saas_financial_summary('{org_a}'); commit;"))
     assert str(summary["total_open"]) == "150.00" or float(summary["total_open"]) == 150.0, summary
