@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DreConfig } from './DreConfig'
 
 const ORG_ID = '94b84958-4dd9-435d-9a4e-244220835d70'
@@ -168,6 +168,15 @@ function createMockClient(options: MockOptions = {}) {
 }
 
 describe('DreConfig Component (DreConfig.tsx)', () => {
+  beforeEach(() => {
+    // The published plan and DRE fixtures refer to September/October 2026.
+    // Freeze Date only; keep asynchronous DOM polling and timers real.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-15T12:00:00Z'))
+  })
+
+  afterEach(() => vi.useRealTimers())
+
   it('renders active published plan details, validity range and status', async () => {
     const { client } = createMockClient({ hasPublishedPlan: true })
     render(<DreConfig client={client} organizationId={ORG_ID} />)
