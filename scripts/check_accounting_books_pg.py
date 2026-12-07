@@ -215,7 +215,8 @@ def run_pg_gate() -> None:
           where organization_id = p_org and idempotency_key = p_key;
           if found then
             if v_row.command_name <> p_cmd or v_row.payload_hash <> md5(p_payload::text) then
-              raise exception 'idempotency conflict' using errcode = '40001';
+              -- Match the deployed private.idempotency_begin payload-conflict SQLSTATE.
+              raise exception 'idempotency conflict' using errcode = '22023';
             end if;
             return v_row.result_id;
           end if;
@@ -659,7 +660,7 @@ def run_pg_gate() -> None:
     new_bank_acc_1 = sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'Conta patrimonial para banco principal','da-bank-1');")
     new_bank_acc_2 = sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Conta Movimento','patrimonial',null,'Conta patrimonial para banco principal','da-bank-1');")
     assert new_bank_acc_1 == new_bank_acc_2 and new_bank_acc_1, "Draft account idempotent replay mismatch"
-    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.002','Outra Descricao','patrimonial',null,'Payload divergente','da-bank-1');", "40001")
+    sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.002','Outra Descricao','patrimonial',null,'Payload divergente','da-bank-1');", "22023")
 
     # Duplicate code blocked with 23505
     sql(as_actor(user_admin_a) + f"select public.create_draft_accounting_account_idempotent('{org_a}','{plan_draft}','{grp_pat_draft}','5.03.001','Banco Duplicado','patrimonial',null,'Codigo duplicado','da-dup-code');", "23505")
