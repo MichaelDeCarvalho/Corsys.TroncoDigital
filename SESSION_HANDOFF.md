@@ -1,3 +1,13 @@
+## M03 — Publicação do plano fictício 2027 no DEV (07/12/2026)
+
+- Fixture DEV QA INTERFACE B 20261014, plano 8abfc4ca-787c-4b80-9505-47e0d37a601f, vigência 01/01 a 31/12/2027. Interface e banco confirmaram published em 07/12 às 17h07 BRT. Plano histórico 2026 preservado.
+- Onze contas analíticas novas, oito papéis do Anexo III, duas contas financeiras vinculadas e zero categorias ativas na validação. Pré-publicação sem impedimentos. Auditoria confirmou 11 criações, 8 papéis e 2 vínculos. Replay com a mesma chave ainda não aferido.
+- ADR-0053 preservado: complemento de estrutura somente em draft, natureza e classificação validadas, publicação governada e imutabilidade em seguida. Sem nova decisão estrutural.
+- O bundle DEV index-BIT6qIcy.js apresentou o cadastro novo em operação. Login Cloudflare exigido para vincular formalmente versão e tráfego ao SHA 6556aa55.
+- Competência vigente em dezembro de 2026 é anterior ao plano. Nenhum fato de 2027 foi lançado. Receita, despesa, Diário, Razão, DRE e exportações positivas aguardam competência admissível. M05 binário privado/replay/isolamento e demais aceites por perfil seguem abertos. Nenhum novo deploy, migration, CI manual, Beta ou PROD.
+
+---
+
 ## Aceites residuais DEV — comparação independente do CSV (27/11/2026)
 
 - PASS: CSV de 9.398 bytes já baixado, export_id `1e16bc2c-0f34-4ffe-888a-fb56c06e1104`. Reconstituição independente a partir do payload persistido do mesmo ID produziu o mesmo SHA-256 dos bytes: `62bb08bb3ae28cdc0a17d19adeea84b73f427e613e010da88fe0c51fff241805`. Download integral anterior reaproveitado.
