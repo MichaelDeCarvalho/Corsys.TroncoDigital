@@ -1,3 +1,15 @@
+## Homologação final DEV — checkpoint consolidado (11/12/2026)
+
+Base funcional f9d21765, CI 734/734 preservado. Migrations e deploy anteriores preservados.
+- A: PASS provisionamento Master/AAL2 da Loja fictícia QA V35 INITIAL ACCOUNTING 20261211 (8e16a167-b1cf-46a2-8a4c-c31907e6a5f4), assinatura zero; convite apenas enfileirado para endereço fictício. Elegibilidade inicial 12/2026 confirmada no banco e UI (zero planos/fatos/abertura/legado). Novo plano 6d3eed9d-f2f1-450b-bb87-4d6924eef75e publicado 01–31/12/2026; 103 contas, 12 novas, oito papéis, duas categorias ativas, um banco mapeado e ativado após publicação. Negativa pré-publicação PASS (oito papéis ausentes); validação positiva sem impedimentos. Auditoria: 1 create, 12 draft_account_created, 8 role_mapping_set, 3 mapping_set, 1 publish e 1 validated_publish. Replay com mesma chave pendente.
+- A contabilidade positiva: receita institucional R$100, despesa R$35; Diário 2 partidas, débitos/créditos R$135, Equilibrado e Integral; Razão de créditos institucionais saldo devedor R$100; DRE Gerencial R$65 (receita 100 menos despesas 35). Downloads confirmados Diário XLSX 4651 bytes, DRE XLSX 7385 bytes, plano CSV 7098 bytes. PDF acionado, arquivo final não confirmado. Validação de conteúdo dos arquivos e exportação do Razão ainda pendentes; gate contador #43 independente.
+- C: PASS Master/AAL2 e suspensão sem inadimplência recusada pelo servidor (manual suspension requires verified overdue open invoice balance). Chamado interno não confirmado em criação e reconsulta; banco zero tickets para fixture/assunto (FAIL operacional; causa pendente). Outros recortes comerciais e suporte pendentes.
+- D: negativa LGPD anterior PASS, integrante sem conta autenticada vinculada; zero novas solicitações nessa tentativa. Incidente f420a07e-28cb-4305-b7e6-ad0f92aabada persistido, alta/disponibilidade, 24h e 5 anos. Binário, replay, isolamento e recuperação dupla pendentes. Portabilidade e backup descartável preservados.
+- B S3/S4 e E Grupo B/paridade residual pendentes dos perfis/interceptação. Não repetir S1/S2 ou gates prévios.
+- Limpeza: vínculo temporário ADMIN exclusivo da Loja nova concedido por autorização expressa e procedimento administrativo QA auditado; revogado após o ensaio, read-back zero vínculos do operador na Loja. Fatos e auditoria preservados. Nenhum PROD/Beta, novo deploy, migration ou CI manual.
+
+---
+
 ## M01/M03 — Implantação contábil inicial (Issue #92 / ADR-0056, 11/12/2026)
 
 - Push `a9ecb69c` recebido; CI `48796332695` com 733/733 Vitest, 99 arquivos e 4/4 jobs, inclusive novo gate PG17. Migration `20261207150000_v35_m01_m03_initial_accounting_bootstrap.sql` ainda não aplicada no DEV.
