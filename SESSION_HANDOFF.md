@@ -1,3 +1,11 @@
+## Verificação Chat — fechamento residual (11/12/2026)
+
+- Read-back DEV somente leitura: plano 6d3eed9d-f2f1-450b-bb87-4d6924eef75e published 01–31/12/2026, 103 contas, 8 papéis, 2 categorias, 1 banco; journal 1 institutional_receivable R$100 e 1 institutional_payable R$35. Não repetir jornada positiva. Downloads do Work: Diário XLSX, DRE XLSX e plano CSV; não equivalem a exportação integral de todos os livros. PDF, Razão exportado, conteúdo dos arquivos e replay residual pendentes.
+- Chamado interno: duas chamadas HTTP 400 em 16:14:44 e 16:14:56 UTC; código enviava prioridade `normal` (padrão Média), enquanto constraint DEV e RPC de triagem aceitam `medium`, não `normal`. Incompatibilidade comprovada; payload/SQLSTATE das chamadas específicas não confirmados. Correção mínima de contrato frontend/serviço (criação, triagem e filtro), 23514 determinístico, teste exige `medium`. Sem migration ou alteração de permissão. Revalidar somente chamado interno e triagem Média após CI e deploy DEV do candidato.
+- Escopo congelado; manter demais aceites residuais e segregação PROD. CI do ajuste pendente; sem novas funcionalidades.
+
+---
+
 ## Homologação final DEV — checkpoint consolidado (11/12/2026)
 
 Base funcional f9d21765, CI 734/734 preservado. Migrations e deploy anteriores preservados.

@@ -7,7 +7,7 @@ import {
 } from '../lib/master-support'
 import {evaluateTicketBusinessSla} from '../lib/support-sla'
 
-const DETERMINISTIC_CODES=new Set(['22023','23503','23505','42501','28000','55000'])
+const DETERMINISTIC_CODES=new Set(['22023','23503','23505','23514','42501','28000','55000'])
 
 export function MasterSupportQueue({client,initialOrganizationId=''}:{client:SupabaseClient;initialOrganizationId?:string}){
  const masterStorageKey = 'v35_master_ticket_search'
@@ -53,24 +53,24 @@ export function MasterSupportQueue({client,initialOrganizationId=''}:{client:Sup
  const [staffList,setStaffList]=useState<PlatformSupportStaff[]|null>(null)
  const [staffError,setStaffError]=useState('')
  const [triageStaffId,setTriageStaffId]=useState('')
- const [triagePriority,setTriagePriority]=useState<'low'|'normal'|'high'|'urgent'>('normal')
+ const [triagePriority,setTriagePriority]=useState<'low'|'medium'|'high'|'urgent'>('medium')
  const [triagePending,setTriagePending]=useState(false)
  const [triageUncertain,setTriageUncertain]=useState(false)
  const [triageError,setTriageError]=useState('')
  const [triageSuccess,setTriageSuccess]=useState(false)
- const triageCmdRef=useRef<{ticketId:string;staffId:string|null;priority:'low'|'normal'|'high'|'urgent'|null;key:string}|null>(null)
+ const triageCmdRef=useRef<{ticketId:string;staffId:string|null;priority:'low'|'medium'|'high'|'urgent'|null;key:string}|null>(null)
 
  const [showInternalForm,setShowInternalForm]=useState(false)
  const [intOrgId,setIntOrgId]=useState('')
  const [intSubject,setIntSubject]=useState('')
  const [intCategory,setIntCategory]=useState('operations')
- const [intPriority,setIntPriority]=useState<'low'|'normal'|'high'|'urgent'>('normal')
+ const [intPriority,setIntPriority]=useState<'low'|'medium'|'high'|'urgent'>('medium')
  const [intMessage,setIntMessage]=useState('')
  const [intPending,setIntPending]=useState(false)
  const [intUncertain,setIntUncertain]=useState(false)
  const [intError,setIntError]=useState('')
  const [intSuccess,setIntSuccess]=useState('')
- const intCmdRef=useRef<{relatedOrg:string|null;subject:string;category:string;priority:'low'|'normal'|'high'|'urgent';message:string;key:string}|null>(null)
+ const intCmdRef=useRef<{relatedOrg:string|null;subject:string;category:string;priority:'low'|'medium'|'high'|'urgent';message:string;key:string}|null>(null)
 
  useEffect(()=>{
   try{
@@ -217,7 +217,7 @@ export function MasterSupportQueue({client,initialOrganizationId=''}:{client:Sup
   const next=!showTriage
   setShowTriage(next)
   setTriageError('');setTriageSuccess(false)
-  setTriagePriority((['low','normal','high','urgent'].includes(selected.priority)?selected.priority:'normal') as 'low'|'normal'|'high'|'urgent')
+  setTriagePriority((['low','medium','high','urgent'].includes(selected.priority)?selected.priority:'medium') as 'low'|'medium'|'high'|'urgent')
   if(next&&!staffList){
    setStaffError('')
    try{
@@ -373,7 +373,7 @@ export function MasterSupportQueue({client,initialOrganizationId=''}:{client:Sup
     </div>
     <div><label htmlFor="master-int-priority">Prioridade inicial</label>
      <select id="master-int-priority" value={intPriority} onChange={e=>setIntPriority(e.target.value as typeof intPriority)}>
-      <option value="low">Baixa</option><option value="normal">Média</option>
+      <option value="low">Baixa</option><option value="medium">Média</option>
       <option value="high">Alta</option><option value="urgent">Urgente</option>
      </select>
     </div>
@@ -428,7 +428,7 @@ export function MasterSupportQueue({client,initialOrganizationId=''}:{client:Sup
      <option value="all">Todas prioridades</option>
      <option value="urgent">Urgente</option>
      <option value="high">Alta</option>
-     <option value="normal">Média</option>
+     <option value="medium">Média</option>
      <option value="low">Baixa</option>
     </select>
     {search&&<button className="secondary text-xs px-2.5 py-1.5" type="button" onClick={()=>setSearch('')}>Limpar busca</button>}
@@ -581,7 +581,7 @@ export function MasterSupportQueue({client,initialOrganizationId=''}:{client:Sup
        <div>
         <label htmlFor="master-triage-priority">Prioridade</label>
         <select id="master-triage-priority" value={triagePriority} onChange={e=>setTriagePriority(e.target.value as typeof triagePriority)}>
-         <option value="low">Baixa</option><option value="normal">Média</option>
+         <option value="low">Baixa</option><option value="medium">Média</option>
          <option value="high">Alta</option><option value="urgent">Urgente</option>
         </select>
        </div>
