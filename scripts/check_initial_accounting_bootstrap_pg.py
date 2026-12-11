@@ -93,6 +93,7 @@ def build_extracted_prerequisites() -> dict[str, str]:
     m_m03 = source("v35_m03_accounting_books_and_dre")
     m_draft_acct = source("v35_m03_draft_accounting_account_command")
     m_bootstrap = source("v35_m01_m03_initial_accounting_bootstrap")
+    m_period_fix = source("v35_m01_m03_bootstrap_period_event_schema")
 
     return {
         "fn_set_updated_at": function_dollar(m_found, "private", "set_updated_at"),
@@ -124,7 +125,7 @@ def build_extracted_prerequisites() -> dict[str, str]:
         "fn_guard_tenant_acct": function_dollar(m_tz, "private", "guard_tenant_accounting_change"),
         "m03_migration": m_m03,
         "m03_draft_account_migration": m_draft_acct,
-        "m01_m03_bootstrap_migration": m_bootstrap,
+        "m01_m03_bootstrap_migration": m_bootstrap + "\n" + m_period_fix,
     }
 
 
@@ -715,9 +716,22 @@ def run_pg_gate() -> None:
           id uuid primary key default gen_random_uuid(),
           organization_id uuid not null,
           period date not null,
-          status text not null default 'open'
+          created_at timestamptz not null default now(),
+          unique (organization_id, id),
+          unique (organization_id, period)
         );
-        create table public.period_events (id uuid primary key default gen_random_uuid(), organization_id uuid not null);
+        create table public.period_events (
+          id uuid primary key default gen_random_uuid(),
+          event_seq bigint generated always as identity unique,
+          organization_id uuid not null,
+          financial_period_id uuid not null,
+          event_type text not null check (event_type in ('close','reopen')),
+          reason text not null check (length(btrim(reason)) > 0),
+          actor_user_id uuid not null references auth.users(id),
+          created_at timestamptz not null default now(),
+          foreign key (organization_id, financial_period_id)
+            references public.financial_periods(organization_id, id)
+        );
         create table public.account_opening_entries (
           id uuid primary key default gen_random_uuid(),
           organization_id uuid not null,
@@ -816,6 +830,9 @@ def run_pg_gate() -> None:
     )
     assert elig["eligible"] is True and elig["current_competence"] == cur_month, elig
     assert elig["published_plan_count"] == 0 and elig["blocking_reasons"] == [], elig
+    # An open period row without events is not financial history in the deployed schema.
+    sql(f"insert into public.financial_periods (organization_id,period) values ('{org_fresh}','{cur_month}');")
+    assert json.loads(sql(as_actor(user_admin) + f"select public.read_tenant_accounting_bootstrap_eligibility('{org_fresh}');"))["eligible"] is True
 
     # Seed active categories and active bank account BEFORE first plan publication (must succeed)
     cat_rev = uid(301)
@@ -1043,7 +1060,7 @@ def run_pg_gate() -> None:
         "transfer": f"insert into public.financial_account_transfers (organization_id, from_account_id, to_account_id, accounting_period, transfer_date, amount) values ('{matrix_orgs['transfer']}', '{uid(992)}', '{uid(993)}', '{cur_month}', '{cur_month}', 10.00);",
         "opening": f"insert into public.account_opening_entries (organization_id, financial_account_id, effective_date, amount, reason) values ('{matrix_orgs['opening']}', '{uid(994)}', '{cur_month}', 100.00, 'Saldo inicial');",
         "legacy": f"insert into public.legacy_financial_records (organization_id, event_date, competence, description) values ('{matrix_orgs['legacy']}', '{cur_month}', '{cur_month}', 'Legado');",
-        "closed_period": f"insert into public.financial_periods (organization_id, period, status) values ('{matrix_orgs['closed_period']}', '{cur_month}', 'closed');",
+        "closed_period": f"insert into public.financial_periods (id, organization_id, period) values ('{uid(995)}','{matrix_orgs['closed_period']}','{cur_month}'); insert into public.period_events (organization_id,financial_period_id,event_type,reason,actor_user_id) values ('{matrix_orgs['closed_period']}','{uid(995)}','close','Fechamento QA','{user_admin}');",
     }
 
     for label, oid in matrix_orgs.items():
