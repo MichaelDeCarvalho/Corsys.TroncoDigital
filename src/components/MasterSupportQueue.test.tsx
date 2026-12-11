@@ -8,7 +8,7 @@ const org='559ba052-c408-4418-b806-0c0c4b8e3603'
 const ticket={
  id:tid,ticket_seq:1001,organization_id:org,ticket_scope:'tenant',
  related_organization_id:null,subject:'Dúvida sobre tesouraria',category:'finance',
- priority:'normal',status:'new',opened_at:'2026-10-09T10:00:00Z',
+ priority:'medium',status:'new',opened_at:'2026-10-09T10:00:00Z',
  updated_at:'2026-10-09T10:05:00Z',opened_by_display:'Usuário DEV',
  first_response_seconds:'300',resolution_seconds:null,
 }
@@ -352,6 +352,7 @@ describe('Master support queue M04 SLA, filters, internal tickets, internal note
   await waitFor(() => {
    expect(rpc).toHaveBeenCalledWith('create_saas_internal_ticket_idempotent', expect.objectContaining({
     p_subject: 'Verificar job recorrente',
+    p_priority: 'medium',
    }))
   })
 
@@ -372,6 +373,7 @@ describe('Master support queue M04 SLA, filters, internal tickets, internal note
   fireEvent.click(screen.getByRole('button', { name: 'Triagem e atribuição' }))
   await waitFor(() => expect(rpc).toHaveBeenCalledWith('list_platform_support_staff'))
   fireEvent.change(screen.getByLabelText('Operador responsável'), { target: { value: staffId } })
+  expect(screen.getByLabelText('Prioridade')).toHaveValue('medium')
   fireEvent.change(screen.getByLabelText('Prioridade'), { target: { value: 'high' } })
   fireEvent.submit(screen.getByRole('form', { name: 'Triagem e atribuição do chamado' }))
   await waitFor(() => {

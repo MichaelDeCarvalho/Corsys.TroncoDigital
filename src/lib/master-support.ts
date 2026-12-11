@@ -130,7 +130,7 @@ export async function assignMasterSupportTicket(
  input: {
   ticket_id: string
   assigned_staff_user_id?: string | null
-  priority?: 'low' | 'normal' | 'high' | 'urgent' | null
+  priority?: 'low' | 'medium' | 'high' | 'urgent' | null
   idempotency_key: string
  }
 ): Promise<string> {
@@ -153,7 +153,7 @@ export async function createMasterInternalTicket(
   related_organization_id?: string | null
   subject: string
   category: string
-  priority: 'low' | 'normal' | 'high' | 'urgent'
+  priority: 'low' | 'medium' | 'high' | 'urgent'
   message: string
   idempotency_key: string
  }
