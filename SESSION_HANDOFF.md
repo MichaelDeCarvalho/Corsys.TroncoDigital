@@ -1,3 +1,11 @@
+## M01/M03 — Implantação contábil inicial (Issue #92 / ADR-0056, 11/12/2026)
+
+- Push `a9ecb69c` recebido; CI `48796332695` com 733/733 Vitest, 99 arquivos e 4/4 jobs, inclusive novo gate PG17. Migration `20261207150000_v35_m01_m03_initial_accounting_bootstrap.sql` ainda não aplicada no DEV.
+- Decisão AC-V35-20261207-01: primeiro plano corrente somente sem plano publicado/fatos/saldos/legado; bloqueio transacional e competência civil da Loja. Ajuste restrito no candidato: pré-publicação corrente inicial bloqueia se os oito papéis Anexo III não estiverem mapeados para contas analíticas ativas compatíveis; mensagem UI e teste negativo PG17/Vitest. Vigência futura existente preservada. CI do ajuste pendente.
+- Escopo V35 congelado após #92: não repetir aceites aprovados, não abrir melhorias opcionais. Próximos passos: integração do ajuste, CI, migration DEV e homologação de Loja nova; depois somente aceites residuais do cronograma. Sem PROD.
+
+---
+
 ## M03 — Publicação do plano fictício 2027 no DEV (07/12/2026)
 
 - Fixture DEV QA INTERFACE B 20261014, plano 8abfc4ca-787c-4b80-9505-47e0d37a601f, vigência 01/01 a 31/12/2027. Interface e banco confirmaram published em 07/12 às 17h07 BRT. Plano histórico 2026 preservado.

@@ -54,6 +54,7 @@ const issues: Record<string, string> = {
   hierarchy_cycle: 'A hierarquia contábil contém referência circular.',
   categories_unmapped: 'Existem categorias financeiras ativas sem vínculo contábil.',
   cash_accounts_unmapped: 'Existem contas financeiras ativas sem vínculo patrimonial.',
+  initial_roles_unmapped: 'Configure os oito papéis contábeis obrigatórios do Anexo III antes da publicação inicial.',
   invalid_category_mappings: 'Há categorias vinculadas a contas contábeis inválidas ou inativas.',
   invalid_cash_mappings: 'Há contas financeiras vinculadas a contas contábeis inválidas ou inativas.',
 }

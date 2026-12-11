@@ -521,6 +521,30 @@ begin
     v_issues := v_issues || '["nonfuture_start"]'::jsonb;
   end if;
 
+  -- Initial current-competence publication must include all eight Anexo III roles.
+  -- The existing role constraint guarantees exactly eight allowed unique role codes;
+  -- recheck active analytic targets and their compatible nature at publication.
+  if v_bootstrap_mode = 'initial_current_competence' and (
+    select count(*)
+    from public.accounting_plan_role_mappings m
+    join public.accounting_accounts a
+      on a.organization_id = m.organization_id
+      and a.accounting_plan_id = m.accounting_plan_id
+      and a.id = m.accounting_account_id
+    where m.organization_id = p_organization_id
+      and m.accounting_plan_id = p_plan_id
+      and a.active and a.row_type = 'analytic'
+      and (
+        (m.role_code = 'revenue_deduction' and a.nature = 'revenue')
+        or (m.role_code = 'financial_fee_expense' and a.nature in ('expense', 'financial_result'))
+        or (m.role_code in ('member_receivable_control', 'institutional_receivable_control',
+          'member_advance_liability', 'institutional_payable_control',
+          'opening_balance_contra', 'closing_result_account') and a.nature = 'patrimonial')
+      )
+  ) <> 8 then
+    v_issues := v_issues || '["initial_roles_unmapped"]'::jsonb;
+  end if;
+
   if v_overlap > 0 then v_issues := v_issues || '["published_overlap"]'::jsonb; end if;
   if v_accounts = 0 then v_issues := v_issues || '["empty_chart"]'::jsonb; end if;
   if v_analytic = 0 then v_issues := v_issues || '["no_active_analytic"]'::jsonb; end if;

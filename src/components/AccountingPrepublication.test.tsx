@@ -33,6 +33,15 @@ describe('Accounting prepublication diagnostic', () => {
     expect(screen.queryByRole('button',{name:/publicar plano/i})).not.toBeInTheDocument()
   })
 
+  it('blocks initial publication when mandatory Anexo III roles are missing', async () => {
+    const {client} = mock({...ready, ready:false, issues:['initial_roles_unmapped'],
+      bootstrap_mode:'initial_current_competence', initial_bootstrap_eligible:true})
+    render(<AccountingPrepublication client={client} organizationId="org" planId={planId} validFrom="2026-12-01" validTo="2026-12-31"/>)
+    fireEvent.click(screen.getByRole('button',{name:'Verificar condições de publicação'}))
+    await screen.findByText('Configure os oito papéis contábeis obrigatórios do Anexo III antes da publicação inicial.')
+    expect(screen.queryByRole('button',{name:'Publicar plano contábil'})).not.toBeInTheDocument()
+  })
+
   it('marks ready as a snapshot and does not call any publish command', async () => {
     const {client,rpc} = mock()
     render(<AccountingPrepublication client={client} organizationId="org" planId={planId} validFrom="2038-01-01" validTo="2038-12-31"/>)

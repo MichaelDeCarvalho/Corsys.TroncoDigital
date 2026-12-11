@@ -904,6 +904,9 @@ def run_pg_gate() -> None:
         ("opening_balance_contra", pat_ids["open_contra"]),
         ("closing_result_account", pat_ids["closing"]),
     ]
+    missing_roles = json.loads(sql(as_actor(user_admin) + f"select public.preview_accounting_plan_publication('{org_fresh}','{plan_init_1}');"))
+    assert missing_roles["ready"] is False and missing_roles["issues"] == ["initial_roles_unmapped"], missing_roles
+    sql(as_actor(user_admin) + f"select public.publish_validated_accounting_plan('{org_fresh}','{plan_init_1}','{cur_month}','{cur_month_end}','Sem papeis obrigatorios','pub-no-roles');", "23514")
     for rcode, acc_id in role_pairs:
         sql(
             as_actor(user_admin)
@@ -1080,6 +1083,14 @@ def run_pg_gate() -> None:
         as_actor(user_admin)
         + f"select public.create_tenant_accounting_draft('{org_race}','Plano Concorrencia','{cur_month}','{cur_month_end}','template','{tpl_id}','Teste concorrencia','race-draft-1');"
     )
+    # Fully configure the race fixture so only the concurrent fact invalidates publication.
+    race_grp = sql(f"select id from public.accounting_accounts where accounting_plan_id = '{race_plan}' and code = '5';")
+    for code_num, desc, key in pat_defs:
+        sql(as_actor(user_admin) + f"select public.create_draft_accounting_account_idempotent('{org_race}','{race_plan}','{race_grp}','{code_num}','{desc}','patrimonial',null,'Controle corrida','race-pat-{key}');")
+    for rcode, original_account in role_pairs:
+        code_num = sql(f"select code from public.accounting_accounts where accounting_plan_id = '{plan_init_1}' and id = '{original_account}';")
+        race_account = sql(f"select id from public.accounting_accounts where accounting_plan_id = '{race_plan}' and code = '{code_num}';")
+        sql(as_actor(user_admin) + f"select public.set_accounting_plan_role_mapping_idempotent('{org_race}','{race_plan}','{rcode}','{race_account}',null,'Papel corrida {rcode}','race-role-{rcode}');")
     race_preview = json.loads(
         sql(as_actor(user_admin) + f"select public.preview_accounting_plan_publication('{org_race}','{race_plan}');")
     )
