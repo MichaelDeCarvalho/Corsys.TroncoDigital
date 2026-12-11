@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   allowedOperationalClassifications,
   buildCreateDraftAccountArgs,
@@ -6,6 +7,8 @@ import {
   endOfMonth,
   getEligibleParentAccounts,
   isValidAccountCode,
+  loadAccountingBootstrapEligibility,
+  parseAccountingBootstrapEligibility,
   validateDraftAccountInput,
   type Account,
 } from './accounting-plans'
@@ -415,5 +418,75 @@ describe('accounting-plans draft account rules and pendencies', () => {
     expect(pendencies.missingPatrimonialRoleCodes).toHaveLength(6)
     expect(pendencies.hasBlockingPendencies).toBe(true)
     expect(pendencies.needsAdditionalPatrimonialGuidance).toBe(true)
+  })
+
+  it('validates initial accounting bootstrap eligibility payloads fail-closed and loads via authorized RPC', async () => {
+    const validEligible = {
+      organization_id: orgId,
+      eligible: true,
+      current_competence: '2026-12-01',
+      next_future_competence: '2027-01-01',
+      published_plan_count: 0,
+      has_financial_facts: false,
+      has_opening_entries: false,
+      has_legacy_records: false,
+      blocking_reasons: [],
+    }
+    const validBlocked = {
+      organization_id: orgId,
+      eligible: false,
+      current_competence: '2026-12-01',
+      next_future_competence: '2027-01-01',
+      published_plan_count: 1,
+      has_financial_facts: false,
+      has_opening_entries: false,
+      has_legacy_records: false,
+      blocking_reasons: ['published_plan_exists'],
+    }
+
+    expect(parseAccountingBootstrapEligibility(validEligible, orgId)).toEqual(validEligible)
+    expect(parseAccountingBootstrapEligibility(validBlocked, orgId)).toEqual(validBlocked)
+
+    // Foreign organization rejected
+    expect(() =>
+      parseAccountingBootstrapEligibility({ ...validEligible, organization_id: 'other-org' }, orgId),
+    ).toThrow()
+
+    // Contradictory eligible=true with financial facts rejected
+    expect(() =>
+      parseAccountingBootstrapEligibility({ ...validEligible, has_financial_facts: true }, orgId),
+    ).toThrow()
+
+    // Contradictory eligible=true with published_plan_count > 0 rejected
+    expect(() =>
+      parseAccountingBootstrapEligibility({ ...validEligible, published_plan_count: 1 }, orgId),
+    ).toThrow()
+
+    // Unknown blocking reason rejected
+    expect(() =>
+      parseAccountingBootstrapEligibility(
+        { ...validBlocked, blocking_reasons: ['unknown_reason'] },
+        orgId,
+      ),
+    ).toThrow()
+
+    // Invalid competence date format or non-future next competence rejected
+    expect(() =>
+      parseAccountingBootstrapEligibility({ ...validEligible, current_competence: '2026-12-15' }, orgId),
+    ).toThrow()
+    expect(() =>
+      parseAccountingBootstrapEligibility({ ...validEligible, next_future_competence: '2026-12-01' }, orgId),
+    ).toThrow()
+
+    const rpc = vi.fn().mockResolvedValueOnce({ data: validEligible, error: null })
+    const client = { rpc } as unknown as SupabaseClient
+    const loaded = await loadAccountingBootstrapEligibility(client, orgId)
+    expect(loaded).toEqual(validEligible)
+    expect(rpc).toHaveBeenCalledWith('read_tenant_accounting_bootstrap_eligibility', {
+      p_organization_id: orgId,
+    })
+
+    rpc.mockResolvedValueOnce({ data: null, error: { code: '42501' } })
+    await expect(loadAccountingBootstrapEligibility(client, orgId)).rejects.toEqual({ code: '42501' })
   })
 })

@@ -3,16 +3,19 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   ACCOUNT_NATURES,
   ACCOUNT_NATURE_LABELS,
+  BOOTSTRAP_BLOCKING_REASON_LABELS,
   OPERATIONAL_CLASSIFICATION_LABELS,
   allowedOperationalClassifications,
   buildCreateDraftAccountArgs,
   computeDraftConfigurationPendencies,
   endOfMonth,
   getEligibleParentAccounts,
+  loadAccountingBootstrapEligibility,
   loadAccountingCatalog,
   loadAccountingDetail,
   validateDraftAccountInput,
   type AccountNature,
+  type AccountingBootstrapEligibility,
   type Catalog,
   type Detail,
   type OperationalClassification,
@@ -42,6 +45,12 @@ export function AccountingPlans({
   const [selected, setSelected] = useState('')
   const [revision, setRevision] = useState(0)
   const [origin, setOrigin] = useState('template')
+  const [draftFrom, setDraftFrom] = useState('')
+  const [draftTo, setDraftTo] = useState('')
+  const [bootstrapEligibility, setBootstrapEligibility] =
+    useState<AccountingBootstrapEligibility | null>(null)
+  const [checkingBootstrap, setCheckingBootstrap] = useState(false)
+  const [bootstrapError, setBootstrapError] = useState('')
   const [kind, setKind] = useState<Kind>('category')
   const [source, setSource] = useState('')
   const [target, setTarget] = useState('')
@@ -63,6 +72,7 @@ export function AccountingPlans({
   const current = useRef<Command | null>(null)
   const busy = useRef(false)
   const mounted = useRef(false)
+  const bootstrapReqSeq = useRef(0)
 
   useEffect(() => {
     mounted.current = true
@@ -77,6 +87,10 @@ export function AccountingPlans({
     setCatalog(null)
     setDetail(null)
     setRoleMappings([])
+    setBootstrapEligibility(null)
+    setBootstrapError('')
+    setCheckingBootstrap(false)
+    bootstrapReqSeq.current += 1
     setError('')
     setDetailError('')
     loadAccountingCatalog(client, organizationId, abort.signal)
@@ -158,6 +172,7 @@ export function AccountingPlans({
       if (!mounted.current) return
       const code = (cause as { code?: string } | null)?.code ?? ''
       const isCreateAccount = activeCommand.name === 'create_draft_accounting_account_idempotent'
+      const isCreateDraft = activeCommand.name === 'create_tenant_accounting_draft'
       if (
         ['22023', '23503', '23505', '23514', '23P01', '40001', 'PT409', '42501', '28000', '55000'].includes(
           code,
@@ -187,7 +202,9 @@ export function AccountingPlans({
                       ? 'Plano em rascunho ou conta pai não encontrado nesta Loja.'
                       : isCreateAccount
                         ? 'Confira código, descrição, natureza, classificação operacional e justificativa; nenhuma conta foi cadastrada.'
-                        : 'Confira a origem, a vigência e os dados; nenhuma alteração foi confirmada.',
+                        : isCreateDraft
+                          ? 'Confira origem e vigência: a competência atual só é permitida na implantação inicial sem plano publicado e sem histórico financeiro; nos demais casos informe mês inicial futuro.'
+                          : 'Confira a origem, a vigência e os dados; nenhuma alteração foi confirmada.',
         )
       } else {
         setUncertain(true)
@@ -198,6 +215,33 @@ export function AccountingPlans({
     } finally {
       busy.current = false
       if (mounted.current) setPending(false)
+    }
+  }
+
+  async function checkBootstrapEligibility() {
+    if (checkingBootstrap || blocked) return
+    const reqId = ++bootstrapReqSeq.current
+    setCheckingBootstrap(true)
+    setBootstrapError('')
+    setBootstrapEligibility(null)
+    try {
+      const result = await loadAccountingBootstrapEligibility(client, organizationId)
+      if (mounted.current && reqId === bootstrapReqSeq.current) {
+        setBootstrapEligibility(result)
+      }
+    } catch (cause) {
+      if (mounted.current && reqId === bootstrapReqSeq.current) {
+        const code = (cause as { code?: string } | null)?.code ?? ''
+        setBootstrapError(
+          code === '42501' || code === '28000'
+            ? 'Seu perfil ou a assinatura da Loja não autoriza verificar a implantação contábil inicial.'
+            : 'Não foi possível verificar a elegibilidade da competência atual. Mantenha a regra de mês inicial futuro.',
+        )
+      }
+    } finally {
+      if (mounted.current && reqId === bootstrapReqSeq.current) {
+        setCheckingBootstrap(false)
+      }
     }
   }
 
@@ -374,21 +418,155 @@ export function AccountingPlans({
         !error && <p role="status">Carregando planos contábeis…</p>
       ) : (
         <>
+          {catalog.plans.some(p => p.status === 'published') ? (
+            <section
+              aria-label="Regra de vigência para plano sucessor"
+              className="accounting-prepublication"
+            >
+              <h3>Plano sucessor — vigência futura obrigatória</h3>
+              <p className="subtle">
+                Esta Loja já possui plano contábil publicado. Novos rascunhos funcionam como planos
+                sucessores e exigem competência inicial estritamente futura (mês seguinte ou
+                posterior), preservando os planos publicados e os fatos históricos sem alteração.
+              </p>
+            </section>
+          ) : (
+            <section
+              aria-label="Implantação contábil inicial"
+              className="accounting-prepublication"
+            >
+              <h3>Implantação contábil inicial</h3>
+              <p className="subtle">
+                Para uma Loja recém-provisionada sem plano publicado, sem fatos financeiros, sem
+                saldo de abertura e sem registros legados, o primeiro plano contábil pode iniciar no
+                1º dia da competência atual (no fuso horário da Loja) ou em competência futura.
+                Após a primeira publicação, planos sucessores exigem competência futura e novas
+                categorias começam inativas.
+              </p>
+              <button
+                type="button"
+                className="secondary"
+                disabled={blocked || checkingBootstrap}
+                onClick={() => void checkBootstrapEligibility()}
+              >
+                {checkingBootstrap
+                  ? 'Verificando elegibilidade…'
+                  : 'Verificar elegibilidade da competência atual'}
+              </button>
+              {bootstrapError && <p role="alert">{bootstrapError}</p>}
+              {bootstrapEligibility && (
+                <div role="status">
+                  {bootstrapEligibility.eligible ? (
+                    <>
+                      <p>
+                        <strong>
+                          Elegível para implantação inicial na competência atual (
+                          {bootstrapEligibility.current_competence.slice(0, 7)}).
+                        </strong>{' '}
+                        Zero planos publicados, zero fatos financeiros, zero saldos de abertura e
+                        zero registros legados confirmados no servidor. O banco revalidará sob
+                        bloqueio transacional na publicação.
+                      </p>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={blocked}
+                        onClick={() => {
+                          const currentMonth = bootstrapEligibility.current_competence.slice(0, 7)
+                          setDraftFrom(currentMonth)
+                          if (!draftTo) {
+                            setDraftTo(`${currentMonth.slice(0, 4)}-12`)
+                          }
+                        }}
+                      >
+                        Usar competência atual ({bootstrapEligibility.current_competence.slice(0, 7)})
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        <strong>
+                          Competência atual indisponível: informe vigência a partir de{' '}
+                          {bootstrapEligibility.next_future_competence.slice(0, 7)}.
+                        </strong>
+                      </p>
+                      <ul>
+                        {bootstrapEligibility.blocking_reasons.map(reason => (
+                          <li key={reason}>{BOOTSTRAP_BLOCKING_REASON_LABELS[reason]}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </div>
+              )}
+              <details>
+                <summary>Jornada completa de implantação contábil inicial</summary>
+                <ol>
+                  <li>
+                    Cadastre e ative as contas bancárias/caixa e as categorias financeiras iniciais
+                    da Loja (antes do primeiro plano publicado, categorias e contas podem ser
+                    ativadas diretamente).
+                  </li>
+                  <li>
+                    Crie o rascunho inicial abaixo (a partir do modelo padrão de 91 contas,
+                    duplicação ou em branco) com vigência na competência atual (se elegível) ou
+                    futura.
+                  </li>
+                  <li>
+                    Cadastre contas analíticas patrimoniais próprias para caixa, bancos e controles
+                    do Anexo III, sem reutilizar contas de bens ou tributos.
+                  </li>
+                  <li>
+                    Vincule todas as categorias ativas, todas as contas financeiras ativas e os 8
+                    papéis estruturais na aba Papéis Contábeis.
+                  </li>
+                  <li>
+                    Execute a validação pré-publicação e confirme a publicação governada. Após
+                    publicado, o plano torna-se imutável e novas categorias exigirão plano sucessor
+                    futuro.
+                  </li>
+                </ol>
+              </details>
+            </section>
+          )}
+
           <form aria-label="Criar rascunho contábil" onSubmit={create}>
             <fieldset disabled={blocked}>
-              <legend>Novo plano — rascunho, sem publicação</legend>
+              <legend>
+                {catalog.plans.some(p => p.status === 'published')
+                  ? 'Novo plano sucessor — rascunho, sem publicação'
+                  : 'Novo plano — rascunho, sem publicação'}
+              </legend>
               <div className="member-form-grid">
                 <div>
                   <label htmlFor="acct-name">Nome do plano</label>
                   <input id="acct-name" name="name" required minLength={3} maxLength={120} />
                 </div>
                 <div>
-                  <label htmlFor="acct-from">Mês inicial futuro</label>
-                  <input id="acct-from" name="from" type="month" required />
+                  <label htmlFor="acct-from">
+                    {bootstrapEligibility?.eligible
+                      ? 'Mês inicial (competência atual ou futura)'
+                      : 'Mês inicial futuro'}
+                  </label>
+                  <input
+                    id="acct-from"
+                    name="from"
+                    type="month"
+                    value={draftFrom}
+                    onChange={e => setDraftFrom(e.target.value)}
+                    required
+                  />
                 </div>
                 <div>
                   <label htmlFor="acct-to">Mês final</label>
-                  <input id="acct-to" name="to" type="month" required />
+                  <input
+                    id="acct-to"
+                    name="to"
+                    type="month"
+                    value={draftTo}
+                    onChange={e => setDraftTo(e.target.value)}
+                    required
+                  />
                 </div>
                 <div>
                   <label htmlFor="acct-origin">Origem da estrutura</label>

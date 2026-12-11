@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { BOOTSTRAP_BLOCKING_REASON_LABELS, type BootstrapBlockingReason } from '../lib/accounting-plans'
+
+export type BootstrapMode =
+  | 'future_plan'
+  | 'initial_current_competence'
+  | 'initial_current_competence_blocked'
+  | 'retroactive_blocked'
 
 export type PrepublicationReport = {
   plan_id: string
@@ -17,11 +24,29 @@ export type PrepublicationReport = {
   invalid_hierarchy_count: number
   hierarchy_cycle_count: number
   overlapping_published_plan_count: number
+  current_competence?: string
+  bootstrap_mode?: BootstrapMode
+  initial_bootstrap_eligible?: boolean
+  published_plan_count?: number
+  has_financial_facts?: boolean
+  has_opening_entries?: boolean
+  has_legacy_records?: boolean
+  bootstrap_blocking_reasons?: BootstrapBlockingReason[]
 }
+
+const VALID_BOOTSTRAP_MODES = new Set<string>([
+  'future_plan',
+  'initial_current_competence',
+  'initial_current_competence_blocked',
+  'retroactive_blocked',
+])
+
+const ISO_MONTH_START_REGEX = /^\d{4}-(0[1-9]|1[0-2])-01$/
 
 const issues: Record<string, string> = {
   not_draft: 'O plano não é mais um rascunho.',
-  nonfuture_start: 'A vigência precisa começar em uma competência futura.',
+  nonfuture_start:
+    'A vigência precisa começar em uma competência futura (a competência atual só é permitida na implantação inicial sem plano publicado nem histórico financeiro).',
   published_overlap: 'A vigência se sobrepõe à de um plano já publicado.',
   empty_chart: 'O plano ainda não possui contas contábeis.',
   no_active_analytic: 'Não há conta analítica ativa para classificação.',
@@ -54,6 +79,27 @@ export function parsePrepublicationReport(value: unknown, planId: string): Prepu
   ) {
     throw new Error('A verificação retornou um resultado inconsistente. Nenhum plano foi publicado.')
   }
+
+  if (
+    (report.current_competence !== undefined &&
+      (typeof report.current_competence !== 'string' || !ISO_MONTH_START_REGEX.test(report.current_competence))) ||
+    (report.bootstrap_mode !== undefined &&
+      (typeof report.bootstrap_mode !== 'string' || !VALID_BOOTSTRAP_MODES.has(report.bootstrap_mode))) ||
+    (report.initial_bootstrap_eligible !== undefined && typeof report.initial_bootstrap_eligible !== 'boolean') ||
+    (report.published_plan_count !== undefined &&
+      (!Number.isSafeInteger(report.published_plan_count) || (report.published_plan_count as number) < 0)) ||
+    (report.has_financial_facts !== undefined && typeof report.has_financial_facts !== 'boolean') ||
+    (report.has_opening_entries !== undefined && typeof report.has_opening_entries !== 'boolean') ||
+    (report.has_legacy_records !== undefined && typeof report.has_legacy_records !== 'boolean') ||
+    (report.bootstrap_blocking_reasons !== undefined &&
+      (!Array.isArray(report.bootstrap_blocking_reasons) ||
+        !report.bootstrap_blocking_reasons.every(
+          reason => typeof reason === 'string' && Object.hasOwn(BOOTSTRAP_BLOCKING_REASON_LABELS, reason),
+        )))
+  ) {
+    throw new Error('A verificação retornou metadados de implantação inconsistentes. Nenhum plano foi publicado.')
+  }
+
   return report as PrepublicationReport
 }
 
@@ -215,6 +261,28 @@ export function AccountingPrepublication({
     {report && <div role="status" className="accounting-prepublication-result">
       <p><strong>{report.ready ? 'Sem impedimentos técnicos nesta verificação.' :
         'Publicação bloqueada: existem pendências no plano.'}</strong></p>
+      {report.bootstrap_mode === 'initial_current_competence' && (
+        <p className="subtle">
+          Implantação contábil inicial autorizada na competência atual (
+          {(report.current_competence ?? validFrom).slice(0, 7)}): sem plano publicado nem fatos
+          financeiros anteriores. Elegibilidade será revalidada sob bloqueio transacional na
+          publicação.
+        </p>
+      )}
+      {report.bootstrap_mode === 'initial_current_competence_blocked' &&
+        report.bootstrap_blocking_reasons &&
+        report.bootstrap_blocking_reasons.length > 0 && (
+          <div className="subtle">
+            <p>
+              <strong>Competência atual bloqueada na pré-publicação:</strong>
+            </p>
+            <ul>
+              {report.bootstrap_blocking_reasons.map(reason => (
+                <li key={reason}>{BOOTSTRAP_BLOCKING_REASON_LABELS[reason]}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       <p>Contas contábeis: {report.account_count} ({report.analytic_account_count} analíticas ativas).
         Categorias ativas: {report.active_category_count} ({report.missing_category_count} sem vínculo).
         Contas financeiras ativas: {report.active_financial_account_count} ({report.missing_financial_account_count} sem vínculo).</p>

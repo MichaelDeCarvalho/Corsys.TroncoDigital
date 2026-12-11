@@ -282,4 +282,106 @@ describe('Accounting plan draft UI',()=>{
   expect(rpc.mock.calls[0][0]).toBe('create_draft_accounting_account_idempotent')
   await screen.findByText('Conta analítica cadastrada no rascunho. Histórico atualizado.')
  })
+
+ it('verifies initial bootstrap eligibility on demand and allows creating a draft in the current competence',async()=>{
+  const {client,rpc}=mock('none')
+  rpc
+   .mockResolvedValueOnce({
+    data:{
+     organization_id:'org',
+     eligible:true,
+     current_competence:'2026-12-01',
+     next_future_competence:'2027-01-01',
+     published_plan_count:0,
+     has_financial_facts:false,
+     has_opening_entries:false,
+     has_legacy_records:false,
+     blocking_reasons:[],
+    },
+    error:null,
+   })
+   .mockResolvedValueOnce({data:uuid,error:null})
+
+  render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByRole('heading',{name:'Implantação contábil inicial'})
+  fireEvent.click(screen.getByRole('button',{name:'Verificar elegibilidade da competência atual'}))
+
+  await screen.findByText(/Elegível para implantação inicial na competência atual \(2026-12\)/)
+  expect(rpc).toHaveBeenNthCalledWith(1,'read_tenant_accounting_bootstrap_eligibility',{
+   p_organization_id:'org',
+  })
+
+  fireEvent.click(screen.getByRole('button',{name:'Usar competência atual (2026-12)'}))
+  expect(screen.getByLabelText('Mês inicial (competência atual ou futura)')).toHaveValue('2026-12')
+  expect(screen.getByLabelText('Mês final')).toHaveValue('2026-12')
+
+  fireEvent.change(screen.getByLabelText('Nome do plano'),{target:{value:'Plano Inicial 2026'}})
+  fireEvent.change(screen.getByLabelText('Modelo contábil'),{target:{value:uuid}})
+  fireEvent.change(screen.getByLabelText('Motivo do rascunho'),{target:{value:'Implantação contábil inicial da Loja'}})
+  fireEvent.submit(screen.getByRole('form',{name:'Criar rascunho contábil'}))
+
+  await screen.findByText('Plano ou vínculo salvo. Histórico atualizado.')
+  expect(rpc).toHaveBeenNthCalledWith(2,'create_tenant_accounting_draft',expect.objectContaining({
+   p_organization_id:'org',
+   p_valid_from:'2026-12-01',
+   p_valid_to:'2026-12-31',
+   p_source_kind:'template',
+   p_source_id:uuid,
+  }))
+ })
+
+ it('surfaces server blocking reasons when initial bootstrap is ineligible and distinguishes successor mode for published tenants',async()=>{
+  const {client,rpc}=mock('none')
+  rpc.mockResolvedValueOnce({
+   data:{
+    organization_id:'org',
+    eligible:false,
+    current_competence:'2026-12-01',
+    next_future_competence:'2027-01-01',
+    published_plan_count:0,
+    has_financial_facts:true,
+    has_opening_entries:true,
+    has_legacy_records:false,
+    blocking_reasons:['financial_facts_exist','opening_entries_exist'],
+   },
+   error:null,
+  })
+
+  const {unmount}=render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByRole('heading',{name:'Implantação contábil inicial'})
+  fireEvent.click(screen.getByRole('button',{name:'Verificar elegibilidade da competência atual'}))
+
+  await screen.findByText(/Competência atual indisponível: informe vigência a partir de 2027-01/)
+  expect(screen.getByText(/Já existem fatos financeiros ou períodos encerrados/)).toBeInTheDocument()
+  expect(screen.getByText(/Já existe saldo de abertura registrado/)).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:/Usar competência atual/})).not.toBeInTheDocument()
+  unmount()
+
+  const pub=mock('published')
+  render(<AccountingPlans client={pub.client} organizationId="org"/>)
+  await screen.findByRole('heading',{name:'Plano sucessor — vigência futura obrigatória'})
+  expect(screen.queryByRole('button',{name:'Verificar elegibilidade da competência atual'})).not.toBeInTheDocument()
+  expect(pub.rpc).not.toHaveBeenCalled()
+ })
+
+ it('fails closed when eligibility check returns permission denied or draft rejects non-eligible current month',async()=>{
+  const {client,rpc}=mock('none')
+  rpc
+   .mockResolvedValueOnce({data:null,error:{code:'42501'}})
+   .mockResolvedValueOnce({data:null,error:{code:'22023'}})
+
+  render(<AccountingPlans client={client} organizationId="org"/>)
+  await screen.findByRole('button',{name:'Verificar elegibilidade da competência atual'})
+  fireEvent.click(screen.getByRole('button',{name:'Verificar elegibilidade da competência atual'}))
+  await screen.findByText('Seu perfil ou a assinatura da Loja não autoriza verificar a implantação contábil inicial.')
+
+  fireEvent.change(screen.getByLabelText('Nome do plano'),{target:{value:'Plano Atual Bloqueado'}})
+  fireEvent.change(screen.getByLabelText('Mês inicial futuro'),{target:{value:'2026-12'}})
+  fireEvent.change(screen.getByLabelText('Mês final'),{target:{value:'2026-12'}})
+  fireEvent.change(screen.getByLabelText('Modelo contábil'),{target:{value:uuid}})
+  fireEvent.change(screen.getByLabelText('Motivo do rascunho'),{target:{value:'Teste bloqueio'}})
+  fireEvent.submit(screen.getByRole('form',{name:'Criar rascunho contábil'}))
+
+  await screen.findByText(/a competência atual só é permitida na implantação inicial sem plano publicado e sem histórico financeiro/)
+ })
 })

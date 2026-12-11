@@ -154,4 +154,61 @@ describe('Accounting prepublication diagnostic', () => {
       validFrom="2039-01-01" validTo="2039-12-31"/>)
     await waitFor(() => expect(screen.queryByText('Sem impedimentos técnicos nesta verificação.')).not.toBeInTheDocument())
   })
+
+  it('displays initial current-competence authorization and allows governed publication', async () => {
+    const initialReady = {
+      ...ready,
+      current_competence: '2026-12-01',
+      bootstrap_mode: 'initial_current_competence',
+      initial_bootstrap_eligible: true,
+      published_plan_count: 0,
+      has_financial_facts: false,
+      has_opening_entries: false,
+      has_legacy_records: false,
+      bootstrap_blocking_reasons: [],
+    }
+    const {client,rpc} = mock()
+    const onPublished = vi.fn()
+    rpc.mockResolvedValueOnce({data:initialReady,error:null}).mockResolvedValueOnce({data:planId,error:null})
+    render(<AccountingPrepublication client={client} organizationId="org"
+      planId={planId} validFrom="2026-12-01" validTo="2026-12-31" onPublished={onPublished}/>)
+    fireEvent.click(screen.getByRole('button',{name:'Verificar condições de publicação'}))
+    await screen.findByText(/Implantação contábil inicial autorizada na competência atual \(2026-12\)/)
+    fireEvent.change(screen.getByLabelText('Motivo da publicação'),{target:{value:'Implantação contábil inicial homologada'}})
+    fireEvent.click(screen.getByRole('checkbox',{name:/Confirmo a vigência/}))
+    fireEvent.submit(screen.getByRole('form',{name:'Publicar plano contábil'}))
+    await waitFor(()=>expect(onPublished).toHaveBeenCalledTimes(1))
+    expect(rpc).toHaveBeenCalledWith('publish_validated_accounting_plan',expect.objectContaining({
+      p_expected_valid_from:'2026-12-01',
+      p_expected_valid_to:'2026-12-31',
+    }))
+  })
+
+  it('displays bootstrap blocking reasons when current-competence start is blocked and rejects malformed bootstrap metadata', async () => {
+    const blocked = {
+      ...ready,
+      ready: false,
+      issues: ['nonfuture_start'],
+      current_competence: '2026-12-01',
+      bootstrap_mode: 'initial_current_competence_blocked',
+      initial_bootstrap_eligible: false,
+      published_plan_count: 0,
+      has_financial_facts: true,
+      has_opening_entries: false,
+      has_legacy_records: true,
+      bootstrap_blocking_reasons: ['financial_facts_exist', 'legacy_records_exist'],
+    }
+    const {client} = mock(blocked)
+    render(<AccountingPrepublication client={client} organizationId="org"
+      planId={planId} validFrom="2026-12-01" validTo="2026-12-31"/>)
+    fireEvent.click(screen.getByRole('button',{name:'Verificar condições de publicação'}))
+    await screen.findByText('Competência atual bloqueada na pré-publicação:')
+    expect(screen.getByText(/Já existem fatos financeiros ou períodos encerrados/)).toBeInTheDocument()
+    expect(screen.getByText(/Existem registros financeiros legados impeditivos/)).toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:/publicar plano/i})).not.toBeInTheDocument()
+
+    expect(() => parsePrepublicationReport({...ready, bootstrap_mode: 'invalid_mode'}, planId)).toThrow()
+    expect(() => parsePrepublicationReport({...ready, current_competence: '2026-12-15'}, planId)).toThrow()
+    expect(() => parsePrepublicationReport({...ready, bootstrap_blocking_reasons: ['unknown_reason']}, planId)).toThrow()
+  })
 })

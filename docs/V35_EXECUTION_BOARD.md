@@ -1,3 +1,9 @@
+## M01/M03 — Implantação Contábil Inicial na Competência Corrente (`ADR-0056`, Issue `#92`, 07/12/2026)
+
+Pacote incremental `m01-m03-initial-accounting-bootstrap.patch` preparado sobre `b8e6c65a0c77e138874f87d1a35439abeba33a13` (`main`, PR #91) conforme decisão aprovada `AC-V35-20261207-01`: migration aditiva `20261207150000_v35_m01_m03_initial_accounting_bootstrap.sql` (competência corrente exclusivamente para o primeiro plano de Loja sem fatos financeiros, saldos iniciais ou registros legados, com barreira transacional `FOR SHARE` vs `FOR UPDATE`), frontend adaptado (`AccountingPlans`, `AccountingPrepublication`, `FinancialStructure`), `ADR-0056` e gate descartável `scripts/check_initial_accounting_bootstrap_pg.py` no CI `foundation-checks.yml`. Verificações locais Vitest/typecheck/build/preservação/`--self-test-extract` executadas; `check_sql.py` (`pglast`), execução `postgres:17` no CI, aplicação DEV e homologação DEV permanecem `NÃO AVALIADO`. M01 e M03 seguem `EM_EXECUCAO`; M07 bloqueado; PROD não autorizado.
+
+---
+
 ## M05.01 — Hardening LGPD integrado e publicado no Supabase DEV (27/11/2026)
 
 PR #81 integrado em `4396c406e6c7fb181e7c251d9ad925a8fa0c5952`; CI 45934795100 (4/4 jobs, 700/700 Vitest em 98 arquivos, PostgreSQL 17 e dry-run DEV PASS) e 45934794953 (backup/restore descartável PASS). Migration Git `20261126190000_v35_m0501_privacy_request_hardening.sql` → DEV `20261127033450` aplicada e relida. Frontend publicado na revisão correspondente e homologação autenticada ainda NOT EVALUATED. Referência operacional: `docs/V35_SESSION_CURSOR.md` (checkpoint 27/11/2026). M05.01 EM_EXECUCAO; PROD não autorizado.

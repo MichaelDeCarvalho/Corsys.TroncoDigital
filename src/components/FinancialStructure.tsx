@@ -66,7 +66,7 @@ export function FinancialStructure({ client, organizationId }: { client: Supabas
       <label htmlFor="category-description">Descrição (opcional)</label><input id="category-description" name="description" maxLength={1000} />
       <label htmlFor="category-domain">Aplicação</label><select id="category-domain" name="domain">{Object.entries(domainLabels).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select>
       <label htmlFor="category-active">Status</label><select id="category-active" name="active"><option value="false">Inativa</option><option value="true">Ativa</option></select>
-      <p className="subtle">Categorias novas devem começar inativas enquanto houver planos publicados sem seu mapeamento. Prepare um sucessor antes de ativá-las.</p>
+      <p className="subtle">Antes da publicação do primeiro plano contábil, categorias iniciais podem ser cadastradas ativas para vinculação no rascunho. Após existir plano publicado, categorias novas devem começar inativas enquanto houver planos publicados sem seu mapeamento; prepare um sucessor antes de ativá-las.</p>
       <label><input type="checkbox" name="recurrence" />Permitir recorrência para integrantes</label><label><input type="checkbox" name="installments" />Permitir parcelamento</label>
       <label htmlFor="category-reason">Motivo da nova categoria</label><input id="category-reason" name="reason" required minLength={3} maxLength={500} /><button type="submit" className="primary">Cadastrar categoria</button>
     </fieldset></form>

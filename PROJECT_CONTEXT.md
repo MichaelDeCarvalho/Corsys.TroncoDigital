@@ -1,3 +1,9 @@
+## M01/M03 — Implantação Contábil Inicial na Competência Corrente (`ADR-0056`, Issue `#92`, 07/12/2026)
+
+Sobre `b8e6c65a0c77e138874f87d1a35439abeba33a13` (`main`, PR #91 integrado), implementada em patch incremental isolado (`m01-m03-initial-accounting-bootstrap.patch`, decisão aprovada `AC-V35-20261207-01`) a implantação contábil inicial para Lojas recém-provisionadas na competência civil corrente (`ADR-0048`). A migration aditiva `supabase/migrations/20261207150000_v35_m01_m03_initial_accounting_bootstrap.sql` restringe o início na competência corrente exclusivamente ao primeiro plano de organizações com zero planos publicados, zero fatos financeiros/períodos fechados, zero saldos iniciais e zero registros legados impeditivos, sob lock `organizations FOR UPDATE` linearizado contra triggers `FOR SHARE` em fatos financeiros raiz, mantendo `publish_accounting_plan` revogada e regra estrita de mês futuro para planos sucessores. Frontend (`AccountingPlans`, `AccountingPrepublication`, `FinancialStructure`), `ADR-0056` e gate descartável `scripts/check_initial_accounting_bootstrap_pg.py` (integrado em `.github/workflows/foundation-checks.yml`) entregues. Execução `postgres:17`, `pglast` (`check_sql.py`), aplicação DEV e homologação DEV permanecem `NÃO AVALIADO` localmente; nenhum acesso DEV/PROD ou alteração histórica realizada.
+
+---
+
 ## M05.01 — Hardening LGPD integrado e publicado no Supabase DEV (27/11/2026)
 
 PR #81 integrado em `4396c406e6c7fb181e7c251d9ad925a8fa0c5952`; CI 45934795100 (4/4 jobs, 700/700 Vitest em 98 arquivos, PostgreSQL 17 e dry-run DEV PASS) e 45934794953 (backup/restore descartável PASS). Migration Git `20261126190000_v35_m0501_privacy_request_hardening.sql` → DEV `20261127033450` aplicada e relida. Frontend publicado na revisão correspondente e homologação autenticada ainda NOT EVALUATED. Referência operacional: `docs/V35_SESSION_CURSOR.md` (checkpoint 27/11/2026). M05.01 EM_EXECUCAO; PROD não autorizado.

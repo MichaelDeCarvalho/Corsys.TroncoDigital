@@ -401,3 +401,85 @@ export function endOfMonth(month: string): string {
   const [y, m] = month.split('-').map(Number)
   return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
 }
+
+export type BootstrapBlockingReason =
+  | 'published_plan_exists'
+  | 'financial_facts_exist'
+  | 'opening_entries_exist'
+  | 'legacy_records_exist'
+
+export const BOOTSTRAP_BLOCKING_REASON_LABELS: Record<BootstrapBlockingReason, string> = {
+  published_plan_exists: 'Já existe plano contábil publicado nesta Loja (use plano sucessor em competência futura).',
+  financial_facts_exist: 'Já existem fatos financeiros ou períodos encerrados nesta Loja.',
+  opening_entries_exist: 'Já existe saldo de abertura registrado nesta Loja.',
+  legacy_records_exist: 'Existem registros financeiros legados impeditivos nesta Loja.',
+}
+
+export type AccountingBootstrapEligibility = {
+  organization_id: string
+  eligible: boolean
+  current_competence: string
+  next_future_competence: string
+  published_plan_count: number
+  has_financial_facts: boolean
+  has_opening_entries: boolean
+  has_legacy_records: boolean
+  blocking_reasons: BootstrapBlockingReason[]
+}
+
+const ISO_MONTH_START_REGEX = /^\d{4}-(0[1-9]|1[0-2])-01$/
+
+export function parseAccountingBootstrapEligibility(
+  value: unknown,
+  organizationId: string,
+): AccountingBootstrapEligibility {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Resposta de elegibilidade de implantação contábil inválida.')
+  }
+  const row = value as Record<string, unknown>
+  if (
+    row.organization_id !== organizationId ||
+    typeof row.eligible !== 'boolean' ||
+    typeof row.current_competence !== 'string' ||
+    !ISO_MONTH_START_REGEX.test(row.current_competence) ||
+    typeof row.next_future_competence !== 'string' ||
+    !ISO_MONTH_START_REGEX.test(row.next_future_competence) ||
+    row.next_future_competence <= row.current_competence ||
+    !Number.isSafeInteger(row.published_plan_count) ||
+    (row.published_plan_count as number) < 0 ||
+    typeof row.has_financial_facts !== 'boolean' ||
+    typeof row.has_opening_entries !== 'boolean' ||
+    typeof row.has_legacy_records !== 'boolean' ||
+    !Array.isArray(row.blocking_reasons) ||
+    !row.blocking_reasons.every(
+      reason => typeof reason === 'string' && Object.hasOwn(BOOTSTRAP_BLOCKING_REASON_LABELS, reason),
+    )
+  ) {
+    throw new Error('A verificação de elegibilidade retornou um resultado inconsistente.')
+  }
+
+  const expectedEligible =
+    (row.published_plan_count as number) === 0 &&
+    !row.has_financial_facts &&
+    !row.has_opening_entries &&
+    !row.has_legacy_records &&
+    row.blocking_reasons.length === 0
+
+  if (row.eligible !== expectedEligible) {
+    throw new Error('A verificação de elegibilidade retornou um resultado contraditório.')
+  }
+
+  return row as AccountingBootstrapEligibility
+}
+
+export async function loadAccountingBootstrapEligibility(
+  client: SupabaseClient,
+  organizationId: string,
+): Promise<AccountingBootstrapEligibility> {
+  const { data, error } = await client.rpc('read_tenant_accounting_bootstrap_eligibility', {
+    p_organization_id: organizationId,
+  })
+  if (error) throw error
+  return parseAccountingBootstrapEligibility(data, organizationId)
+}
+

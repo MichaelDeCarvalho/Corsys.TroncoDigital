@@ -104,6 +104,18 @@ jobs:
           python3 scripts/check_accounting_books_pg.py --self-test-extract
           python3 scripts/check_accounting_books_pg.py
 
+      - name: Initial accounting bootstrap PostgreSQL gate
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '55432'
+          PGUSER: postgres
+          PGPASSWORD: onboarding-ci
+          PGDATABASE: initial_accounting_bootstrap_gate
+        run: |
+          createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$PGDATABASE"
+          python3 scripts/check_initial_accounting_bootstrap_pg.py --self-test-extract
+          python3 scripts/check_initial_accounting_bootstrap_pg.py
+
       - name: Master SaaS M04 lifecycle, billing and support PostgreSQL gate
         if: ${{ !cancelled() }}
         env:
