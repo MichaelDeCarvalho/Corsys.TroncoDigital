@@ -1,3 +1,14 @@
+## M05 — Correção Residual `SEC-V35-B4-001` preparada em patch (`ADR-0057`, 15/12/2026)
+
+- **Base comprovada (GATE ZERO PASS):** `e1f587d948a71c7c254bd1441bf35b8115c219fc` (`main`; 688/688 arquivos rastreados SHA-256 idênticos). Exclusão anterior de `lote-1a.patch` diagnosticada como efeito do padrão `/*.patch` em `.gitignore` no Sync do AI Studio (sem restauração nem remoção adicional no patch). Sem Sync/Push, deploy, apply DEV ou acesso PROD.
+- **Pacote incremental:** `sec-v35-b4-001-residual-fix.patch` cobrindo:
+  - `supabase/migrations/20261215120000_v35_m05_privileged_recovery_dual_approval.sql` (exigência incondicional de `primary_request` + `secondary_decision` íntegros em `review_privileged_recovery_request_idempotent`, `guard_saas_access_recovery_approvals`, `guard_saas_access_recovery_requests` e `is_privileged_recovery_dual_approved`);
+  - `scripts/check_privacy_recovery_pg.py` (correção `T13` linha 341 `approved_awaiting_owner_mfa:false` para falha do CI Run `49616534613` / Job `152799911439` + novo teste negativo `T15` para legado `pending_dual_evidence` sem `primary_request`);
+  - atualização sincronizada de `docs/adr/0057-privileged-recovery-independent-dual-approval.md`, `SECURITY_REGISTER.md`, `SESSION_HANDOFF.md` e `docs/V35_SESSION_CURSOR.md`.
+- **Evidências:** `VERIFICADO` localmente: `check_privacy_recovery_pg.py --self-test-extract`, `check_v35_preservation.py`, Vitest completo (`99` arquivos / `738` testes), `typecheck`, lint, `vite build` e `git apply --check` sobre `e1f587d948a71c7c254bd1441bf35b8115c219fc`. `NÃO AVALIADO` localmente (aguarda Chat/PR e CI): `check_sql.py` (`pglast`), execução live em `postgres:17` (`m05_privacy_recovery`, `T01–T15`), aplicação exclusiva em DEV e homologação com duas sessões `MASTER/AAL2` reais.
+
+---
+
 ## M05 — Security Hotfix `SEC-V35-B4-001` preparado em patch (`ADR-0057`, 15/12/2026)
 
 - **Base comprovada (GATE ZERO PASS):** `3d965814e5f9bb101d4171108f7335b7971b4a00` (`main`, PR #95 integrado; 687/687 arquivos rastreados SHA-256 idênticos). Escopo funcional V35 preservado congelado; sem Sync/Push, sem deploy, sem aplicação DEV e sem acesso PROD.

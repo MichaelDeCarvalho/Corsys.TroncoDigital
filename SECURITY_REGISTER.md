@@ -1,3 +1,14 @@
+## M05 — Correção Residual `SEC-V35-B4-001`: Obrigatoriedade Incondicional de Registro Primário + Correção `T13` (`ADR-0057`, 15/12/2026)
+
+- **Base Git oficial:** `e1f587d948a71c7c254bd1441bf35b8115c219fc` (`main`). Patch incremental: `sec-v35-b4-001-residual-fix.patch`.
+- **Fechamento de controle residual (`supabase/migrations/20261215120000_v35_m05_privileged_recovery_dual_approval.sql`, ainda não aplicada no DEV):**
+  - Removida a verificação condicional (`if found`) do registro `primary_request` em `public.review_privileged_recovery_request_idempotent`: a existência e integridade (`decision = 'pending_dual_evidence'`, `approver_user_id = verified_by_primary <> auth.uid()`, `approver_auth_aal = 'aal2'`, evidência primária e `evidence_fingerprint`) passaram a ser **obrigatórias incondicionalmente** (`42501` se ausente, `55000` se adulterado).
+  - Mesma exigência replicada em defesa em profundidade em `private.guard_saas_access_recovery_approvals`, `private.guard_saas_access_recovery_requests` e `private.is_privileged_recovery_dual_approved` (que agora exige junção íntegra tanto de `primary_request` quanto de `secondary_decision`).
+- **Correção de gate PG17 (`scripts/check_privacy_recovery_pg.py`):** corrigida a asserção `T13` (`dual_approval_verified::text` retorna `false` em PostgreSQL, não `f`) que falhou no CI Run `49616534613` / Job `152799911439`, e adicionado teste negativo `T15` para solicitação legada `pending_dual_evidence` sem `primary_request` em `saas_access_recovery_approvals`.
+- **Estado:** execução live em `postgres:17` (`m05_privacy_recovery`), `check_sql.py` (`pglast`), aplicação DEV e homologação com duas sessões `MASTER/AAL2` reais seguem `NÃO AVALIADO` localmente até execução do CI/PR.
+
+---
+
 ## M05 — Security Hotfix `SEC-V35-B4-001`: Dupla Aprovação Independente na Recuperação Privilegiada (`ADR-0057`, 15/12/2026)
 
 - **Defeito mitigado (em patch, pendente de CI e aplicação DEV):** `register_privileged_recovery_decision_idempotent` anteriormente aceitava `approved_awaiting_owner_mfa` e `p_verified_by_secondary` em chamada única do 1º operador sem comprovação autenticada do 2º `MASTER/AAL2`.

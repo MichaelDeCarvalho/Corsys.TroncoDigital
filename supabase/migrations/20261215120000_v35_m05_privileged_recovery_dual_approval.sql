@@ -201,6 +201,7 @@ as $$
 declare
   v_uid uuid := (select auth.uid());
   v_req public.saas_access_recovery_requests%rowtype;
+  v_primary_fp text;
   v_expected_fp text;
 begin
   if tg_op in ('UPDATE', 'DELETE') then
@@ -265,6 +266,35 @@ begin
     if v_req.verified_by_primary = new.approver_user_id then
       raise exception 'second approval must be performed by a different active MASTER operator' using errcode = '42501';
     end if;
+
+    v_primary_fp := private.m05_recovery_evidence_fingerprint(
+      v_req.id,
+      v_req.organization_id,
+      v_req.target_user_id,
+      v_req.account_tier,
+      v_req.recovery_kind,
+      v_req.evidence_primary_type,
+      v_req.evidence_primary_ref,
+      null,
+      null
+    );
+
+    if not exists (
+      select 1
+      from public.saas_access_recovery_approvals p
+      where p.recovery_request_id = v_req.id
+        and p.approval_stage = 'primary_request'
+        and p.decision = 'pending_dual_evidence'
+        and p.approver_user_id = v_req.verified_by_primary
+        and p.approver_user_id <> new.approver_user_id
+        and p.approver_auth_aal = 'aal2'
+        and btrim(coalesce(p.evidence_type, '')) = v_req.evidence_primary_type
+        and btrim(coalesce(p.evidence_ref, '')) = v_req.evidence_primary_ref
+        and p.evidence_fingerprint = v_primary_fp
+    ) then
+      raise exception 'verified primary approval record required before secondary decision' using errcode = '42501';
+    end if;
+
     if new.decision = 'approved_awaiting_owner_mfa' then
       if new.evidence_type is null or length(btrim(new.evidence_type)) not between 3 and 100
          or new.evidence_ref is null or length(btrim(new.evidence_ref)) not between 3 and 160 then
@@ -312,6 +342,7 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := (select auth.uid());
+  v_primary_fp text;
   v_expected_fp text;
 begin
   if tg_op = 'DELETE' then
@@ -426,6 +457,34 @@ begin
     end if;
   end if;
 
+  v_primary_fp := private.m05_recovery_evidence_fingerprint(
+    new.id,
+    new.organization_id,
+    new.target_user_id,
+    new.account_tier,
+    new.recovery_kind,
+    new.evidence_primary_type,
+    new.evidence_primary_ref,
+    null,
+    null
+  );
+
+  if not exists (
+    select 1
+    from public.saas_access_recovery_approvals p
+    where p.recovery_request_id = new.id
+      and p.approval_stage = 'primary_request'
+      and p.decision = 'pending_dual_evidence'
+      and p.approver_user_id = old.verified_by_primary
+      and p.approver_user_id <> new.verified_by_secondary
+      and p.approver_auth_aal = 'aal2'
+      and btrim(coalesce(p.evidence_type, '')) = old.evidence_primary_type
+      and btrim(coalesce(p.evidence_ref, '')) = old.evidence_primary_ref
+      and p.evidence_fingerprint = v_primary_fp
+  ) then
+    raise exception 'verified primary approval record required before transition' using errcode = '42501';
+  end if;
+
   v_expected_fp := private.m05_recovery_evidence_fingerprint(
     new.id,
     new.organization_id,
@@ -447,6 +506,8 @@ begin
       and a.approver_user_id = new.verified_by_secondary
       and a.approver_user_id <> old.verified_by_primary
       and a.approver_auth_aal = 'aal2'
+      and nullif(btrim(coalesce(a.evidence_type, '')), '') is not distinct from new.evidence_secondary_type
+      and nullif(btrim(coalesce(a.evidence_ref, '')), '') is not distinct from new.evidence_secondary_ref
       and a.evidence_fingerprint = v_expected_fp
   ) then
     raise exception 'authenticated secondary approval record required before transition' using errcode = '42501';
@@ -465,7 +526,8 @@ create trigger saas_access_recovery_requests_security_guard
 
 -- ----------------------------------------------------------------------------
 -- 5. Deterministic server-side verification helper (never trusts legacy rows
---    that lack authenticated secondary approval ledger entries)
+--    that lack BOTH authenticated primary_request and secondary_decision
+--    approval ledger entries)
 -- ----------------------------------------------------------------------------
 
 create or replace function private.is_privileged_recovery_dual_approved(p_recovery_id uuid)
@@ -478,9 +540,12 @@ as $$
   select exists (
     select 1
     from public.saas_access_recovery_requests r
-    join public.saas_access_recovery_approvals a
-      on a.recovery_request_id = r.id
-     and a.approval_stage = 'secondary_decision'
+    join public.saas_access_recovery_approvals p
+      on p.recovery_request_id = r.id
+     and p.approval_stage = 'primary_request'
+    join public.saas_access_recovery_approvals s
+      on s.recovery_request_id = r.id
+     and s.approval_stage = 'secondary_decision'
     where r.id = p_recovery_id
       and r.status = 'approved_awaiting_owner_mfa'
       and r.dual_approval_verified = true
@@ -493,11 +558,31 @@ as $$
       and r.evidence_secondary_type is not null
       and r.evidence_secondary_ref is not null
       and lower(btrim(r.evidence_secondary_ref)) <> lower(btrim(r.evidence_primary_ref))
-      and a.decision = 'approved_awaiting_owner_mfa'
-      and a.approver_user_id = r.verified_by_secondary
-      and a.approver_user_id <> r.verified_by_primary
-      and a.approver_auth_aal = 'aal2'
-      and a.evidence_fingerprint = private.m05_recovery_evidence_fingerprint(
+      and p.decision = 'pending_dual_evidence'
+      and p.approver_user_id = r.verified_by_primary
+      and p.approver_user_id <> r.verified_by_secondary
+      and p.approver_auth_aal = 'aal2'
+      and btrim(coalesce(p.evidence_type, '')) = r.evidence_primary_type
+      and btrim(coalesce(p.evidence_ref, '')) = r.evidence_primary_ref
+      and p.evidence_fingerprint = private.m05_recovery_evidence_fingerprint(
+        r.id,
+        r.organization_id,
+        r.target_user_id,
+        r.account_tier,
+        r.recovery_kind,
+        r.evidence_primary_type,
+        r.evidence_primary_ref,
+        null,
+        null
+      )
+      and s.decision = 'approved_awaiting_owner_mfa'
+      and s.approver_user_id = r.verified_by_secondary
+      and s.approver_user_id <> r.verified_by_primary
+      and s.approver_user_id <> p.approver_user_id
+      and s.approver_auth_aal = 'aal2'
+      and btrim(coalesce(s.evidence_type, '')) = r.evidence_secondary_type
+      and btrim(coalesce(s.evidence_ref, '')) = r.evidence_secondary_ref
+      and s.evidence_fingerprint = private.m05_recovery_evidence_fingerprint(
         r.id,
         r.organization_id,
         r.target_user_id,
@@ -804,30 +889,6 @@ begin
     raise exception 'secondary evidence must differ from primary evidence' using errcode = '22023';
   end if;
 
-  -- Verify primary approval ledger integrity when present
-  select * into v_primary_approval
-  from public.saas_access_recovery_approvals a
-  where a.recovery_request_id = v_req.id
-    and a.approval_stage = 'primary_request';
-
-  if found then
-    v_expected_primary_fp := private.m05_recovery_evidence_fingerprint(
-      v_req.id,
-      v_req.organization_id,
-      v_req.target_user_id,
-      v_req.account_tier,
-      v_req.recovery_kind,
-      v_req.evidence_primary_type,
-      v_req.evidence_primary_ref,
-      null,
-      null
-    );
-    if v_primary_approval.evidence_fingerprint <> v_expected_primary_fp
-       or v_primary_approval.approver_user_id <> v_req.verified_by_primary then
-      raise exception 'primary recovery evidence integrity verification failed' using errcode = '55000';
-    end if;
-  end if;
-
   -- Idempotency scope 'privileged_recovery' prevents reusing same key on another request (T09 / T14)
   v_existing := private.m05_idempotency_begin(
     'privileged_recovery',
@@ -848,12 +909,47 @@ begin
        or v_req.verified_by_secondary is distinct from v_user then
       raise exception 'idempotency replay does not match verified request state' using errcode = 'PT409';
     end if;
+    if p_decision = 'approved_awaiting_owner_mfa'
+       and not private.is_privileged_recovery_dual_approved(v_req.id) then
+      raise exception 'dual approval integrity verification failed' using errcode = '55000';
+    end if;
     return v_existing;
   end if;
 
-  -- Must still be awaiting secondary approval (blocks duplicate / concurrent / legacy approvals)
+  -- Must still be awaiting secondary approval (blocks duplicate / concurrent / legacy finalized approvals)
   if v_req.status <> 'pending_dual_evidence' then
     raise exception 'recovery request is already finalized' using errcode = 'PT409';
+  end if;
+
+  -- Unconditionally require a verified primary_request approval ledger record (blocks legacy pending rows without primary ledger)
+  select * into v_primary_approval
+  from public.saas_access_recovery_approvals a
+  where a.recovery_request_id = v_req.id
+    and a.approval_stage = 'primary_request';
+
+  if not found then
+    raise exception 'verified primary approval record required before secondary decision' using errcode = '42501';
+  end if;
+
+  v_expected_primary_fp := private.m05_recovery_evidence_fingerprint(
+    v_req.id,
+    v_req.organization_id,
+    v_req.target_user_id,
+    v_req.account_tier,
+    v_req.recovery_kind,
+    v_req.evidence_primary_type,
+    v_req.evidence_primary_ref,
+    null,
+    null
+  );
+  if v_primary_approval.decision <> 'pending_dual_evidence'
+     or v_primary_approval.approver_user_id <> v_req.verified_by_primary
+     or v_primary_approval.approver_user_id = v_user
+     or v_primary_approval.approver_auth_aal <> 'aal2'
+     or btrim(coalesce(v_primary_approval.evidence_type, '')) <> v_req.evidence_primary_type
+     or btrim(coalesce(v_primary_approval.evidence_ref, '')) <> v_req.evidence_primary_ref
+     or v_primary_approval.evidence_fingerprint <> v_expected_primary_fp then
+    raise exception 'primary recovery evidence integrity verification failed' using errcode = '55000';
   end if;
 
   v_secondary_fp := private.m05_recovery_evidence_fingerprint(

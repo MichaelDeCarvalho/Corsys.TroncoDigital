@@ -130,6 +130,8 @@ def self_test_extract() -> None:
         "legacy_unverified_approval",
         "privileged recovery cannot be approved unilaterally",
         "second approval must be performed by a different active MASTER operator",
+        "verified primary approval record required before secondary decision",
+        "verified primary approval record required before transition",
     ]
     missing_dual = [tok for tok in dual_approval_tokens if tok not in dual_approval_body]
     if missing_dual:
@@ -322,14 +324,17 @@ def run_pg_gate() -> None:
     pg.sql(actor(admin_a) + f"select public.review_tenant_privacy_request_idempotent('{org_a}', '{req_id}', 'anonymized_verified', 'legal_obligation_accounting', true, false, 'Tentativa indevida apagar ledger', 'k-rev-fail');", succeeds=False, error_code="55000")
     pg.sql(actor(admin_a) + f"select public.review_tenant_privacy_request_idempotent('{org_a}', '{req_id}', 'retained_by_law', 'legal_obligation_accounting', true, true, 'Fatos financeiros retidos por 5 anos conforme D01', 'k-rev-ok');")
 
-    # 5. Dual evidence & AAL2 enforcement for Master + SEC-V35-B4-001 (T01-T14)
+    # 5. Dual evidence & AAL2 enforcement for Master + SEC-V35-B4-001 (T01-T15)
     pg.sql(actor(master1, "aal1") + "select public.read_master_operational_security_overview();", succeeds=False, error_code="42501")
     pg.sql(actor(support, "aal2") + "select public.read_master_operational_security_overview();", succeeds=False, error_code="42501")
     pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-1', 'controller_attestation', 'DOC-2', '{master1}', 'Mesmo operador proibido', 'k-rec-same');", succeeds=False, error_code="22023")
 
-    # Seed a legacy pre-hotfix row (single-call unilateral approval) BEFORE applying SEC-V35-B4-001
+    # Seed legacy pre-hotfix rows BEFORE applying SEC-V35-B4-001:
+    # (a) single-call unilateral approved row; (b) pending_dual_evidence row without primary_request ledger record
     legacy_raw = pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-LEGACY-1', 'controller_attestation', 'DOC-LEGACY-2', '{master2}', 'Registro legado anterior ao hotfix', 'k-rec-legacy');")
     legacy_rec_id = json.loads(legacy_raw.splitlines()[-1])["recovery_id"]
+    legacy_pending_raw = pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'pending_dual_evidence', 'identity_document_check', 'DOC-LEG-PEND-1', null, null, null, 'Pendente legado anterior ao hotfix sem primary_request', 'k-rec-legacy-pend');")
+    legacy_pending_id = json.loads(legacy_pending_raw.splitlines()[-1])["recovery_id"]
 
     # Apply SEC-V35-B4-001 incremental migration (verify clean rollback first, then commit)
     dual_approval_body = extract_recovery_dual_approval_migration_body()
@@ -337,8 +342,8 @@ def run_pg_gate() -> None:
     assert pg.sql("begin;" + dual_approval_body + dual_check + "rollback;" + dual_check) == "t\nf"
     pg.sql(dual_approval_body)
 
-    # T13: Legacy row is preserved, NOT automatically dual-approved, and immutable
-    assert pg.sql(f"select status || ':' || dual_approval_verified::text from public.saas_access_recovery_requests where id='{legacy_rec_id}'") == "approved_awaiting_owner_mfa:f"
+    # T13: Legacy approved row is preserved, NOT automatically dual-approved, and immutable
+    assert pg.sql(f"select status || ':' || dual_approval_verified::text from public.saas_access_recovery_requests where id='{legacy_rec_id}'") == "approved_awaiting_owner_mfa:false"
     assert pg.sql(f"select private.is_privileged_recovery_dual_approved('{legacy_rec_id}')") == "f"
     listed_legacy = json.loads(pg.sql(actor(master1, "aal2") + "select public.list_access_recovery_requests(30);").splitlines()[-1])
     legacy_entry = next(item for item in listed_legacy if item["id"] == legacy_rec_id)
@@ -346,6 +351,30 @@ def run_pg_gate() -> None:
     assert legacy_entry["legacy_unverified_approval"] is True
     pg.sql(f"update public.saas_access_recovery_requests set dual_approval_verified = true where id='{legacy_rec_id}';", succeeds=False, error_code="55000")
     pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{legacy_rec_id}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-LEGACY-1', 'controller_attestation', 'DOC-LEGACY-NEW', 'Tentativa de reaprovar legado', 'k-t13-legacy');", succeeds=False, error_code="PT409")
+
+    # T15: Legacy pending_dual_evidence row without verified primary_request approval record fails closed
+    assert pg.sql(f"select status || ':' || dual_approval_verified::text from public.saas_access_recovery_requests where id='{legacy_pending_id}'") == "pending_dual_evidence:false"
+    assert pg.sql(f"select count(*) from public.saas_access_recovery_approvals where recovery_request_id='{legacy_pending_id}'") == "0"
+    assert pg.sql(f"select private.is_privileged_recovery_dual_approved('{legacy_pending_id}')") == "f"
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{legacy_pending_id}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-LEG-PEND-1', 'controller_attestation', 'DOC-LEG-PEND-2', 'Tentativa aprovar pendente legado sem registro primario', 'k-t15-leg-pend-app');", succeeds=False, error_code="42501")
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{legacy_pending_id}', 'rejected', 'identity_document_check', 'DOC-LEG-PEND-1', null, null, 'Tentativa rejeitar pendente legado sem registro primario', 'k-t15-leg-pend-rej');", succeeds=False, error_code="42501")
+    pg.sql(
+        f"set request.jwt.claims='{json.dumps({'sub': master2, 'aal': 'aal2'})}'; "
+        f"insert into public.saas_access_recovery_approvals("
+        f"recovery_request_id, approval_stage, decision, approver_user_id, approver_auth_aal, "
+        f"evidence_type, evidence_ref, evidence_fingerprint, notes"
+        f") values ("
+        f"'{legacy_pending_id}', 'secondary_decision', 'approved_awaiting_owner_mfa', '{master2}', 'aal2', "
+        f"'controller_attestation', 'DOC-LEG-PEND-2', "
+        f"private.m05_recovery_evidence_fingerprint('{legacy_pending_id}', '{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'identity_document_check', 'DOC-LEG-PEND-1', 'controller_attestation', 'DOC-LEG-PEND-2'), "
+        f"'Bypass direto sem registro primario verificado'"
+        f");",
+        succeeds=False,
+        error_code="42501",
+    )
+    assert pg.sql(f"select status || ':' || dual_approval_verified::text from public.saas_access_recovery_requests where id='{legacy_pending_id}'") == "pending_dual_evidence:false"
+    assert pg.sql(f"select count(*) from public.saas_access_recovery_approvals where recovery_request_id='{legacy_pending_id}'") == "0"
+    assert pg.sql(f"select private.is_privileged_recovery_dual_approved('{legacy_pending_id}')") == "f"
 
     # T06: Unilateral approval or arbitrary second operator UUID on Stage 1 is denied
     pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-T06-1', 'controller_attestation', 'DOC-T06-2', '{master2}', 'Aprovacao unilateral proibida', 'k-t06-unilateral');", succeeds=False, error_code="22023")

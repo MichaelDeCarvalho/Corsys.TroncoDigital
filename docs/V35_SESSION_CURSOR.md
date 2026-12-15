@@ -1,3 +1,12 @@
+## M05 — Correção Residual `SEC-V35-B4-001` preparada em patch (`ADR-0057`, 15/12/2026)
+
+- **Microentrega ativa:** `SEC-V35-B4-001` (correção residual pós-CI Run `49616534613` / Job `152799911439`).
+- **Base comprovada:** `e1f587d948a71c7c254bd1441bf35b8115c219fc` (`main`). Patch incremental: `sec-v35-b4-001-residual-fix.patch`.
+- **Escopo entregue:** correção da asserção `T13` (`dual_approval_verified::text` -> `false`) e adição do teste negativo `T15` (legado `pending_dual_evidence` sem `primary_request`) em `scripts/check_privacy_recovery_pg.py`; exigência incondicional de `primary_request` + `secondary_decision` verificados em `20261215120000_v35_m05_privileged_recovery_dual_approval.sql` (RPC, triggers e `private.is_privileged_recovery_dual_approved`); sincronização documental mínima.
+- **Estado:** checks locais `VERIFICADO`; execução live `postgres:17` (`m05_privacy_recovery`), `check_sql.py` (`pglast`), apply DEV e homologação com duas sessões `MASTER/AAL2` reais seguem `NÃO AVALIADO`. Sem Sync/Push, deploy DEV ou PROD.
+
+---
+
 ## M05 — Security Hotfix `SEC-V35-B4-001` preparado em patch (`ADR-0057`, 15/12/2026)
 
 - **Microentrega ativa:** `SEC-V35-B4-001` — Dupla aprovação independente `MASTER/AAL2` na recuperação privilegiada (`M05 / D05`).
