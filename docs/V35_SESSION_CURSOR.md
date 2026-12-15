@@ -1,3 +1,12 @@
+## M05 — Security Hotfix `SEC-V35-B4-001` preparado em patch (`ADR-0057`, 15/12/2026)
+
+- **Microentrega ativa:** `SEC-V35-B4-001` — Dupla aprovação independente `MASTER/AAL2` na recuperação privilegiada (`M05 / D05`).
+- **Base comprovada:** `3d965814e5f9bb101d4171108f7335b7971b4a00` (`main`, PR #95). Patch: `sec-v35-b4-001-privileged-recovery-dual-approval.patch`.
+- **Escopo entregue:** migration aditiva `20261215120000_v35_m05_privileged_recovery_dual_approval.sql`, ajuste mínimo em `MasterPrivacyOpsPanel` / `master-operations-m05.ts`, `ADR-0057`, testes Vitest e gate PG17 `scripts/check_privacy_recovery_pg.py` (`T01–T14`).
+- **Estado:** testes frontend, build, preservação e extração SQL `VERIFICADO` localmente; `check_sql.py`, execução live `postgres:17` no CI, aplicação DEV e homologação com duas sessões `MASTER/AAL2` reais seguem `NÃO AVALIADO`. Sem Sync/Push, deploy DEV ou PROD.
+
+---
+
 ## Verificação Chat — fechamento residual (11/12/2026)
 
 - Read-back DEV somente leitura: plano 6d3eed9d-f2f1-450b-bb87-4d6924eef75e published 01–31/12/2026, 103 contas, 8 papéis, 2 categorias, 1 banco; journal 1 institutional_receivable R$100 e 1 institutional_payable R$35. Não repetir jornada positiva. Downloads do Work: Diário XLSX, DRE XLSX e plano CSV; não equivalem a exportação integral de todos os livros. PDF, Razão exportado, conteúdo dos arquivos e replay residual pendentes.

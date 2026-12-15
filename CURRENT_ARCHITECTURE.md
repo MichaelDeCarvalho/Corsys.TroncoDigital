@@ -1,3 +1,11 @@
+## M05 — Security Hotfix `SEC-V35-B4-001`: Dupla Aprovação Independente MASTER/AAL2 (`ADR-0057`, 15/12/2026)
+
+- **Banco (migration aditiva preparada em patch, não aplicada remotamente):** `supabase/migrations/20261215120000_v35_m05_privileged_recovery_dual_approval.sql` adiciona colunas de rastreabilidade (`primary_verified_at`, `secondary_decision`, `secondary_verified_at`, `secondary_notes`, `secondary_auth_aal`, `dual_approval_verified`) sem mutar linhas históricas, cria a tabela imutável `public.saas_access_recovery_approvals` (`unique (recovery_request_id, approval_stage)`, `unique (recovery_request_id, approver_user_id)`, RLS `SELECT` apenas `MASTER + AAL2`), triggers `BEFORE INSERT/UPDATE/DELETE` de imutabilidade e guarda, helper `private.m05_recovery_evidence_fingerprint` e `private.is_privileged_recovery_dual_approved`.
+- **Fluxo em duas etapas autenticadas:** `register_privileged_recovery_decision_idempotent` bloqueia aprovação unilateral e UUID/evidência do 2º operador; `review_privileged_recovery_request_idempotent` exige um 2º `MASTER` ativo distinto em `AAL2` (autorização antes da idempotência), serializa concorrência via `FOR UPDATE`, vincula a revisão à evidência primária e registra auditoria individual em `saas_master_audit_logs`. `list_access_recovery_requests` sinaliza registros legados com `dual_approval_verified = false` e `legacy_unverified_approval = true`.
+- **Frontend & Testes:** `src/lib/master-operations-m05.ts` e `src/components/MasterPrivacyOpsPanel.tsx` removem aprovação unilateral/campo de UUID na Etapa 1 e expõem revisão inline autenticada de Etapa 2 + alerta para registros legados. Gate `scripts/check_privacy_recovery_pg.py` expandido com `T01–T14` (incluindo corrida em duas conexões `psql` e preservação de registro legado).
+
+---
+
 ## M01/M03 — Implantação contábil inicial (Issue #92 / ADR-0056, 11/12/2026)
 
 - Push `a9ecb69c` recebido; CI `48796332695` com 733/733 Vitest, 99 arquivos e 4/4 jobs, inclusive novo gate PG17. Migration `20261207150000_v35_m01_m03_initial_accounting_bootstrap.sql` ainda não aplicada no DEV.

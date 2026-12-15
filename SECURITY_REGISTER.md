@@ -1,3 +1,16 @@
+## M05 — Security Hotfix `SEC-V35-B4-001`: Dupla Aprovação Independente na Recuperação Privilegiada (`ADR-0057`, 15/12/2026)
+
+- **Defeito mitigado (em patch, pendente de CI e aplicação DEV):** `register_privileged_recovery_decision_idempotent` anteriormente aceitava `approved_awaiting_owner_mfa` e `p_verified_by_secondary` em chamada única do 1º operador sem comprovação autenticada do 2º `MASTER/AAL2`.
+- **Controles implementados (`supabase/migrations/20261215120000_v35_m05_privileged_recovery_dual_approval.sql`):**
+  - Bloqueio fail-closed na RPC e em trigger `BEFORE INSERT` contra aprovação unilateral, UUID arbitrário ou evidência secundária na Etapa 1 (`22023`).
+  - Nova RPC `review_privileged_recovery_request_idempotent` + livro-razão imutável `public.saas_access_recovery_approvals` exigindo 2º `MASTER` ativo distinto em `AAL2` (`auth.uid()` server-side), autorização sempre antes da idempotência (`42501`), lock `FOR UPDATE` contra corridas (`PT409`), vínculo criptográfico SHA-256 à solicitação e evidências (`22023`), imutabilidade pós-validação (`55000`), preservação de `requires_owner_mfa_reenroll = true` e bloqueio de senhas/OTPs/tokens.
+  - Registros legados preservados sem autorização automática (`dual_approval_verified = false`, `legacy_unverified_approval = true`, bloqueados contra alteração retroativa).
+- **Riscos residuais e pendências:**
+  - `review_privileged_recovery_request_idempotent` é `SECURITY DEFINER` executável por `authenticated` (padrão intencional de contrato RPC, mitigado por `search_path = ''`, revogação de `anon`/`public` e `require_platform_staff('MASTER')`).
+  - `scripts/check_sql.py` (`pglast`), execução live em `postgres:17` (`scripts/check_privacy_recovery_pg.py`, cenários `T01–T14`), aplicação exclusiva em DEV e homologação com duas sessões `MASTER/AAL2` reais seguem `NÃO AVALIADO` até integração via PR/CI. Sem acesso DEV/PROD.
+
+---
+
 ## M01/M03 — Implantação contábil inicial (Issue #92 / ADR-0056, 11/12/2026)
 
 - Push `a9ecb69c` recebido; CI `48796332695` com 733/733 Vitest, 99 arquivos e 4/4 jobs, inclusive novo gate PG17. Migration `20261207150000_v35_m01_m03_initial_accounting_bootstrap.sql` ainda não aplicada no DEV.

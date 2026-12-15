@@ -71,9 +71,19 @@ export interface AccessRecoveryRequestRow {
   evidence_primary_ref: string
   evidence_secondary_type: string | null
   evidence_secondary_ref: string | null
+  verified_by_primary?: string
+  primary_verified_at?: string
+  verified_by_secondary?: string | null
+  secondary_decision?: 'approved_awaiting_owner_mfa' | 'rejected' | null
+  secondary_verified_at?: string | null
+  secondary_notes?: string | null
+  secondary_auth_aal?: string | null
+  dual_approval_verified?: boolean
+  legacy_unverified_approval?: boolean
   requires_owner_mfa_reenroll: boolean
   notes: string
   created_at: string
+  updated_at?: string
 }
 
 export interface OperationalIncidentRow {
@@ -165,24 +175,20 @@ export async function registerPrivilegedRecoveryDecision(
     targetUserId: string
     accountTier: AccessRecoveryRequestRow['account_tier']
     recoveryKind: AccessRecoveryRequestRow['recovery_kind']
-    decision: 'pending_dual_evidence' | 'approved_awaiting_owner_mfa' | 'rejected'
+    decision: 'pending_dual_evidence' | 'rejected'
     evidencePrimaryType: string
     evidencePrimaryRef: string
-    evidenceSecondaryType?: string | null
-    evidenceSecondaryRef?: string | null
-    verifiedBySecondary?: string | null
     notes: string
     idempotencyKey?: string
   },
 ) {
+  if (params.decision !== 'pending_dual_evidence' && params.decision !== 'rejected') {
+    throw new Error('Aprovação unilateral não é permitida; registre a solicitação para 2ª aprovação independente em AAL2.')
+  }
   const orgId = params.organizationId && params.organizationId.trim() ? assertM05Uuid(params.organizationId, 'Organização') : null
   const targetUserId = assertM05Uuid(params.targetUserId, 'Usuário alvo')
-  const secondaryUserId = params.verifiedBySecondary && params.verifiedBySecondary.trim()
-    ? assertM05Uuid(params.verifiedBySecondary, 'Segundo validador')
-    : null
   const cleanNotes = assertNoSecretOrPii(params.notes, 'Justificativa')
   const cleanRef1 = assertNoSecretOrPii(params.evidencePrimaryRef, 'Referência primária')
-  const cleanRef2 = params.evidenceSecondaryRef ? assertNoSecretOrPii(params.evidenceSecondaryRef, 'Referência secundária') : null
 
   const { data, error } = await client.rpc('register_privileged_recovery_decision_idempotent', {
     p_organization_id: orgId,
@@ -192,11 +198,56 @@ export async function registerPrivilegedRecoveryDecision(
     p_decision: params.decision,
     p_evidence_primary_type: params.evidencePrimaryType.trim(),
     p_evidence_primary_ref: cleanRef1,
-    p_evidence_secondary_type: params.evidenceSecondaryType?.trim() || null,
-    p_evidence_secondary_ref: cleanRef2,
-    p_verified_by_secondary: secondaryUserId,
+    p_evidence_secondary_type: null,
+    p_evidence_secondary_ref: null,
+    p_verified_by_secondary: null,
     p_notes: cleanNotes,
     p_idempotency_key: params.idempotencyKey ?? generateM05IdempotencyKey('rec-dec'),
+  })
+  if (error) throw error
+  return data
+}
+
+export async function reviewPrivilegedRecoveryRequest(
+  client: SupabaseClient,
+  params: {
+    recoveryId: string
+    decision: 'approved_awaiting_owner_mfa' | 'rejected'
+    expectedPrimaryEvidenceType: string
+    expectedPrimaryEvidenceRef: string
+    evidenceSecondaryType?: string | null
+    evidenceSecondaryRef?: string | null
+    notes: string
+    idempotencyKey?: string
+  },
+) {
+  const recoveryId = assertM05Uuid(params.recoveryId, 'Solicitação de recuperação')
+  const expectedPrimaryType = params.expectedPrimaryEvidenceType.trim()
+  const expectedPrimaryRef = assertNoSecretOrPii(params.expectedPrimaryEvidenceRef, 'Referência primária')
+  const cleanNotes = assertNoSecretOrPii(params.notes, 'Justificativa do 2º operador')
+  const cleanSecType = params.evidenceSecondaryType?.trim() || null
+  const cleanSecRef = params.evidenceSecondaryRef?.trim()
+    ? assertNoSecretOrPii(params.evidenceSecondaryRef, 'Referência da 2ª evidência')
+    : null
+
+  if (params.decision === 'approved_awaiting_owner_mfa') {
+    if (!cleanSecType || cleanSecType.length < 3 || !cleanSecRef || cleanSecRef.length < 3) {
+      throw new Error('Informe tipo e referência da 2ª evidência independente para aprovar.')
+    }
+    if (cleanSecRef.toLowerCase() === expectedPrimaryRef.toLowerCase()) {
+      throw new Error('A 2ª evidência deve ser distinta da evidência primária.')
+    }
+  }
+
+  const { data, error } = await client.rpc('review_privileged_recovery_request_idempotent', {
+    p_recovery_id: recoveryId,
+    p_decision: params.decision,
+    p_expected_primary_evidence_type: expectedPrimaryType,
+    p_expected_primary_evidence_ref: expectedPrimaryRef,
+    p_evidence_secondary_type: cleanSecType,
+    p_evidence_secondary_ref: cleanSecRef,
+    p_notes: cleanNotes,
+    p_idempotency_key: params.idempotencyKey ?? generateM05IdempotencyKey('rec-rev'),
   })
   if (error) throw error
   return data

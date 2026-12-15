@@ -1,3 +1,15 @@
+## M05 — Security Hotfix `SEC-V35-B4-001` preparado em patch (`ADR-0057`, 15/12/2026)
+
+- **Base comprovada (GATE ZERO PASS):** `3d965814e5f9bb101d4171108f7335b7971b4a00` (`main`, PR #95 integrado; 687/687 arquivos rastreados SHA-256 idênticos). Escopo funcional V35 preservado congelado; sem Sync/Push, sem deploy, sem aplicação DEV e sem acesso PROD.
+- **Pacote revisável:** `sec-v35-b4-001-privileged-recovery-dual-approval.patch` contendo:
+  - `supabase/migrations/20261215120000_v35_m05_privileged_recovery_dual_approval.sql`;
+  - `src/lib/master-operations-m05.ts`, `src/components/MasterPrivacyOpsPanel.tsx`, `src/components/MasterPrivacyOpsPanel.test.tsx`;
+  - `scripts/check_privacy_recovery_pg.py` (`T01–T14`, incluindo preservação de registro legado e concorrência real em duas conexões);
+  - `docs/adr/0057-privileged-recovery-independent-dual-approval.md` e atualização sincronizada de documentação.
+- **Evidências:** `VERIFICADO` localmente: Vitest completo, `typecheck`, lint, `vite build`, `check_v35_preservation.py`, `check_privacy_recovery_pg.py --self-test-extract` e `git apply --check` sobre `3d965814e5f9bb101d4171108f7335b7971b4a00`. `NÃO AVALIADO` localmente (aguarda Chat/PR e CI): `check_sql.py` (`pglast`), execução live em PostgreSQL 17 (`m05_privacy_recovery`), aplicação exclusiva em DEV e homologação com duas sessões `MASTER/AAL2` reais.
+
+---
+
 ## Verificação Chat — fechamento residual (11/12/2026)
 
 - Read-back DEV somente leitura: plano 6d3eed9d-f2f1-450b-bb87-4d6924eef75e published 01–31/12/2026, 103 contas, 8 papéis, 2 categorias, 1 banco; journal 1 institutional_receivable R$100 e 1 institutional_payable R$35. Não repetir jornada positiva. Downloads do Work: Diário XLSX, DRE XLSX e plano CSV; não equivalem a exportação integral de todos os livros. PDF, Razão exportado, conteúdo dos arquivos e replay residual pendentes.

@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 import check_commercial_concurrency_pg as pg
 
 MIGRATION_FILE = Path(__file__).resolve().parents[1] / "supabase/migrations/20261126180000_v35_m05_privacy_retention_recovery.sql"
 HARDENING_MIGRATION_FILE = Path(__file__).resolve().parents[1] / "supabase/migrations/20261126190000_v35_m0501_privacy_request_hardening.sql"
 PORTABILITY_INTEGRITY_MIGRATION_FILE = Path(__file__).resolve().parents[1] / "supabase/migrations/20261126200000_v35_m05_portability_integrity_canonical_text.sql"
+RECOVERY_DUAL_APPROVAL_MIGRATION_FILE = Path(__file__).resolve().parents[1] / "supabase/migrations/20261215120000_v35_m05_privileged_recovery_dual_approval.sql"
 
 
 def _extract_begin_commit_body(path: Path, label: str) -> str:
@@ -38,6 +42,13 @@ def extract_portability_integrity_migration_body() -> str:
     return _extract_begin_commit_body(
         PORTABILITY_INTEGRITY_MIGRATION_FILE,
         "M05 portability canonical payload_text integrity migration",
+    )
+
+
+def extract_recovery_dual_approval_migration_body() -> str:
+    return _extract_begin_commit_body(
+        RECOVERY_DUAL_APPROVAL_MIGRATION_FILE,
+        "SEC-V35-B4-001 privileged recovery dual approval migration",
     )
 
 
@@ -105,9 +116,27 @@ def self_test_extract() -> None:
     missing_integrity = [tok for tok in integrity_tokens if tok not in integrity_body]
     if missing_integrity:
         raise AssertionError(f"Missing required M05 portability integrity rules in migration: {missing_integrity}")
+    dual_approval_body = extract_recovery_dual_approval_migration_body()
+    dual_approval_tokens = [
+        "create table if not exists public.saas_access_recovery_approvals",
+        "create or replace function private.m05_recovery_evidence_fingerprint",
+        "create or replace function private.guard_saas_access_recovery_approvals",
+        "create or replace function private.guard_saas_access_recovery_requests",
+        "create or replace function private.is_privileged_recovery_dual_approved",
+        "create or replace function public.register_privileged_recovery_decision_idempotent",
+        "create or replace function public.review_privileged_recovery_request_idempotent",
+        "create or replace function public.list_access_recovery_requests",
+        "dual_approval_verified",
+        "legacy_unverified_approval",
+        "privileged recovery cannot be approved unilaterally",
+        "second approval must be performed by a different active MASTER operator",
+    ]
+    missing_dual = [tok for tok in dual_approval_tokens if tok not in dual_approval_body]
+    if missing_dual:
+        raise AssertionError(f"Missing required SEC-V35-B4-001 dual approval rules in migration: {missing_dual}")
     selective_sql = Path(__file__).resolve().parents[1] / "scripts/v35_m05_single_tenant_recovery_check.sql"
     assert selective_sql.is_file() and "ANTI-REINTRODUCTION FAILED" in selective_sql.read_text(encoding="utf-8")
-    print(f"M05_SELF_TEST_EXTRACT_PASS: {len(required_objects)} objects + M05.01 + portability integrity verified cleanly")
+    print(f"M05_SELF_TEST_EXTRACT_PASS: {len(required_objects)} objects + M05.01 + portability integrity + SEC-V35-B4-001 dual approval verified cleanly")
 
 
 def bootstrap_product_history(until: Path, execute) -> None:
@@ -168,6 +197,8 @@ def run_pg_gate() -> None:
     master1 = "00000000-0000-4000-8000-000000000011"
     master2 = "00000000-0000-4000-8000-000000000012"
     support = "00000000-0000-4000-8000-000000000013"
+    master3 = "00000000-0000-4000-8000-000000000014"
+    master_inactive = "00000000-0000-4000-8000-000000000015"
     admin_a = "00000000-0000-4000-8000-000000000021"
     member_a_user = "00000000-0000-4000-8000-000000000022"
     member_a = "00000000-0000-4000-8000-000000000101"
@@ -181,9 +212,9 @@ def run_pg_gate() -> None:
     pg.sql(
         f"""
         insert into auth.users(id) values
-          ('{master1}'),('{master2}'),('{support}'),('{admin_a}'),('{member_a_user}');
-        insert into public.platform_staff(user_id,role) values
-          ('{master1}','MASTER'),('{master2}','MASTER'),('{support}','SUPPORT');
+          ('{master1}'),('{master2}'),('{support}'),('{master3}'),('{master_inactive}'),('{admin_a}'),('{member_a_user}');
+        insert into public.platform_staff(user_id,role,active) values
+          ('{master1}','MASTER',true),('{master2}','MASTER',true),('{master3}','MASTER',true),('{master_inactive}','MASTER',false),('{support}','SUPPORT',true);
         insert into public.organizations(id, name) values ('{org_a}', 'Loja QA A'), ('{org_b}', 'Loja QA B');
         insert into public.saas_plans(id, code, name, billing_interval, price) values ('{plan_id}', 'QA-M05', 'QA Plan', 'monthly', 0);
         insert into public.saas_plan_versions(plan_id, version_number, status, price, valid_from, published_at, display_name_snapshot, internal_code_snapshot)
@@ -291,17 +322,153 @@ def run_pg_gate() -> None:
     pg.sql(actor(admin_a) + f"select public.review_tenant_privacy_request_idempotent('{org_a}', '{req_id}', 'anonymized_verified', 'legal_obligation_accounting', true, false, 'Tentativa indevida apagar ledger', 'k-rev-fail');", succeeds=False, error_code="55000")
     pg.sql(actor(admin_a) + f"select public.review_tenant_privacy_request_idempotent('{org_a}', '{req_id}', 'retained_by_law', 'legal_obligation_accounting', true, true, 'Fatos financeiros retidos por 5 anos conforme D01', 'k-rev-ok');")
 
-    # 5. Dual evidence & AAL2 enforcement for Master + secret block
+    # 5. Dual evidence & AAL2 enforcement for Master + SEC-V35-B4-001 (T01-T14)
     pg.sql(actor(master1, "aal1") + "select public.read_master_operational_security_overview();", succeeds=False, error_code="42501")
     pg.sql(actor(support, "aal2") + "select public.read_master_operational_security_overview();", succeeds=False, error_code="42501")
     pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-1', 'controller_attestation', 'DOC-2', '{master1}', 'Mesmo operador proibido', 'k-rec-same');", succeeds=False, error_code="22023")
-    pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-1', 'controller_attestation', 'DOC-2', '{master2}', 'Dupla verificacao formalizada com re-enroll MFA', 'k-rec-ok');")
+
+    # Seed a legacy pre-hotfix row (single-call unilateral approval) BEFORE applying SEC-V35-B4-001
+    legacy_raw = pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-LEGACY-1', 'controller_attestation', 'DOC-LEGACY-2', '{master2}', 'Registro legado anterior ao hotfix', 'k-rec-legacy');")
+    legacy_rec_id = json.loads(legacy_raw.splitlines()[-1])["recovery_id"]
+
+    # Apply SEC-V35-B4-001 incremental migration (verify clean rollback first, then commit)
+    dual_approval_body = extract_recovery_dual_approval_migration_body()
+    dual_check = "select to_regprocedure('public.review_privileged_recovery_request_idempotent(uuid,text,text,text,text,text,text,text)') is not null;"
+    assert pg.sql("begin;" + dual_approval_body + dual_check + "rollback;" + dual_check) == "t\nf"
+    pg.sql(dual_approval_body)
+
+    # T13: Legacy row is preserved, NOT automatically dual-approved, and immutable
+    assert pg.sql(f"select status || ':' || dual_approval_verified::text from public.saas_access_recovery_requests where id='{legacy_rec_id}'") == "approved_awaiting_owner_mfa:f"
+    assert pg.sql(f"select private.is_privileged_recovery_dual_approved('{legacy_rec_id}')") == "f"
+    listed_legacy = json.loads(pg.sql(actor(master1, "aal2") + "select public.list_access_recovery_requests(30);").splitlines()[-1])
+    legacy_entry = next(item for item in listed_legacy if item["id"] == legacy_rec_id)
+    assert legacy_entry["dual_approval_verified"] is False
+    assert legacy_entry["legacy_unverified_approval"] is True
+    pg.sql(f"update public.saas_access_recovery_requests set dual_approval_verified = true where id='{legacy_rec_id}';", succeeds=False, error_code="55000")
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{legacy_rec_id}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-LEGACY-1', 'controller_attestation', 'DOC-LEGACY-NEW', 'Tentativa de reaprovar legado', 'k-t13-legacy');", succeeds=False, error_code="PT409")
+
+    # T06: Unilateral approval or arbitrary second operator UUID on Stage 1 is denied
+    pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-T06-1', 'controller_attestation', 'DOC-T06-2', '{master2}', 'Aprovacao unilateral proibida', 'k-t06-unilateral');", succeeds=False, error_code="22023")
+    pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'pending_dual_evidence', 'identity_document_check', 'DOC-T06-1', null, null, '{admin_a}', 'UUID arbitrario proibido', 'k-t06-uuid');", succeeds=False, error_code="22023")
+    pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'pending_dual_evidence', 'identity_document_check', 'DOC-T06-1', 'controller_attestation', 'DOC-T06-2', null, 'Evidencia secundaria na etapa 1 proibida', 'k-t06-ev2');", succeeds=False, error_code="22023")
+
+    # T01: Active MASTER/AAL2 registers initial request (pending_dual_evidence)
+    t01_raw = pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'pending_dual_evidence', 'identity_document_check', 'DOC-PRIM-01', null, null, null, 'Solicitacao inicial MASTER 1 com documento conferido', 'k-t01-req');")
+    t01_res = json.loads(t01_raw.splitlines()[-1])
+    rec_1 = t01_res["recovery_id"]
+    assert t01_res["status"] == "pending_dual_evidence"
+    assert t01_res["dual_approval_verified"] is False
+    assert t01_res["requires_owner_mfa_reenroll"] is True
+    assert t01_res["verified_by_primary"] == master1
+    assert pg.sql(f"select private.is_privileged_recovery_dual_approved('{rec_1}')") == "f"
+
+    # T02: Requester cannot approve own request as second operator
+    pg.sql(actor(master1, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Auto-aprovacao proibida', 'k-t02-self');", succeeds=False, error_code="42501")
+
+    # T03: Non-MASTER users (SUPPORT / tenant admin) cannot approve
+    pg.sql(actor(support, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Suporte sem MASTER', 'k-t03-sup');", succeeds=False, error_code="42501")
+    pg.sql(actor(admin_a, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Admin de loja sem MASTER', 'k-t03-adm');", succeeds=False, error_code="42501")
+
+    # T04: MASTER with AAL1 cannot approve
+    pg.sql(actor(master2, "aal1") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Sessao AAL1 negada', 'k-t04-aal1');", succeeds=False, error_code="42501")
+
+    # T05: Inactive MASTER with AAL2 cannot approve
+    pg.sql(actor(master_inactive, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Master inativo negado', 'k-t05-inactive');", succeeds=False, error_code="42501")
+
+    # T08: Duplicate evidence, mismatched primary evidence, secret leakage, and primary evidence tampering are denied
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', ' doc-prim-01 ', 'Evidencia duplicada negada', 'k-t08-dup');", succeeds=False, error_code="22023")
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-ERRADO', 'controller_attestation', 'DOC-SEC-01', 'Vinculo primario divergente', 'k-t08-mismatch');", succeeds=False, error_code="22023")
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'otp=999999', 'Segredo proibido', 'k-t08-secret');", succeeds=False, error_code="22023")
+    pg.sql(f"update public.saas_access_recovery_requests set evidence_primary_ref = 'DOC-ADULTERADO' where id='{rec_1}';", succeeds=False, error_code="55000")
+    pg.sql(f"delete from public.saas_access_recovery_requests where id='{rec_1}';", succeeds=False, error_code="55000")
+
+    # T07: Distinct active MASTER/AAL2 approves request -> approved_awaiting_owner_mfa with dual_approval_verified=true
+    t07_raw = pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Segunda verificacao independente confirmada em AAL2', 'k-t07-approve');")
+    t07_res = json.loads(t07_raw.splitlines()[-1])
+    assert t07_res["recovery_id"] == rec_1
+    assert t07_res["status"] == "approved_awaiting_owner_mfa"
+    assert t07_res["dual_approval_verified"] is True
+    assert t07_res["verified_by_primary"] == master1
+    assert t07_res["verified_by_secondary"] == master2
+    assert t07_res["secondary_auth_aal"] == "aal2"
+    assert t07_res["requires_owner_mfa_reenroll"] is True
+    assert pg.sql(f"select private.is_privileged_recovery_dual_approved('{rec_1}')") == "t"
+
+    # T08 (post-validation immutability): evidences & approval ledger cannot be mutated or deleted
+    pg.sql(f"update public.saas_access_recovery_requests set evidence_secondary_ref = 'DOC-SEC-ADULTERADO' where id='{rec_1}';", succeeds=False, error_code="55000")
+    pg.sql(f"update public.saas_access_recovery_approvals set evidence_ref = 'DOC-SEC-ADULTERADO' where recovery_request_id='{rec_1}';", succeeds=False, error_code="55000")
+    pg.sql(f"delete from public.saas_access_recovery_approvals where recovery_request_id='{rec_1}';", succeeds=False, error_code="55000")
+
+    # T09: Idempotent replay returns identical result without duplication, and NEVER bypasses auth
+    t01_replay = json.loads(pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'privileged_recovery', 'pending_dual_evidence', 'identity_document_check', 'DOC-PRIM-01', null, null, null, 'Solicitacao inicial MASTER 1 com documento conferido', 'k-t01-req');").splitlines()[-1])
+    assert t01_replay["recovery_id"] == rec_1
+    t07_replay = json.loads(pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Segunda verificacao independente confirmada em AAL2', 'k-t07-approve');").splitlines()[-1])
+    assert t07_replay["recovery_id"] == rec_1 and t07_replay["dual_approval_verified"] is True
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Nota alterada no replay', 'k-t07-approve');", succeeds=False, error_code="PT409")
+    pg.sql(actor(master2, "aal1") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Segunda verificacao independente confirmada em AAL2', 'k-t07-approve');", succeeds=False, error_code="42501")
+    pg.sql(f"update public.platform_staff set active = false where user_id = '{master2}';")
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-01', 'Segunda verificacao independente confirmada em AAL2', 'k-t07-approve');", succeeds=False, error_code="42501")
+    pg.sql(f"update public.platform_staff set active = true where user_id = '{master2}';")
+    # Duplicate approval by another MASTER after finalization is denied
+    pg.sql(actor(master3, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_1}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-M3', 'Aprovacao duplicada bloqueada', 'k-t09-dup-m3');", succeeds=False, error_code="PT409")
+
+    # T11: Audit of both distinct operator identities and timestamps confirmed
+    assert pg.sql(f"select count(*) from public.saas_access_recovery_approvals where recovery_request_id='{rec_1}'") == "2"
+    assert pg.sql(f"select approver_user_id::text || ':' || approver_auth_aal from public.saas_access_recovery_approvals where recovery_request_id='{rec_1}' and approval_stage='primary_request'") == f"{master1}:aal2"
+    assert pg.sql(f"select approver_user_id::text || ':' || approver_auth_aal from public.saas_access_recovery_approvals where recovery_request_id='{rec_1}' and approval_stage='secondary_decision'") == f"{master2}:aal2"
+    assert pg.sql(f"select count(*) from public.saas_master_audit_logs where resource_id='{rec_1}' and action='access.recovery_decision_recorded' and staff_user_id='{master1}'") == "1"
+    assert pg.sql(f"select count(*) from public.saas_master_audit_logs where resource_id='{rec_1}' and action='access.recovery_secondary_decision_recorded' and staff_user_id='{master2}' and metadata->>'verified_by_primary'='{master1}' and metadata->>'verified_by_secondary'='{master2}' and (metadata->>'dual_approval_verified')::boolean = true") == "1"
+
+    # T14: Cross-request approval reuse denied
+    rec_2_raw = pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'mfa_reset_review', 'pending_dual_evidence', 'signed_ticket_authority', 'DOC-PRIM-02', null, null, null, 'Segunda solicitacao independente', 'k-t14-req2');")
+    rec_2 = json.loads(rec_2_raw.splitlines()[-1])["recovery_id"]
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_2}', 'approved_awaiting_owner_mfa', 'signed_ticket_authority', 'DOC-PRIM-02', 'controller_attestation', 'DOC-SEC-02', 'Reutilizando chave de outra solicitacao', 'k-t07-approve');", succeeds=False, error_code="PT409")
+    pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_2}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-PRIM-01', 'controller_attestation', 'DOC-SEC-02', 'Evidencia primaria de outra solicitacao', 'k-t14-wrong-ev1');", succeeds=False, error_code="22023")
+    pg.sql(f"update public.saas_access_recovery_approvals set recovery_request_id = '{rec_2}' where recovery_request_id='{rec_1}' and approval_stage='secondary_decision';", succeeds=False, error_code="55000")
+
+    # T10: Real two-connection concurrent approvals on rec_2 -> exactly 1 succeeds, 1 fails with PT409
+    env_pg = {**os.environ, "PGPASSWORD": pg.PGPASSWORD}
+    psql_base = [
+        "psql", "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1",
+        "-h", pg.PGHOST, "-p", pg.PGPORT, "-U", pg.PGUSER, "-d", pg.PGDATABASE,
+    ]
+    blocker_sql = f"begin; select id from public.saas_access_recovery_requests where id='{rec_2}' for update; select pg_sleep(0.8); commit;"
+    racer_m2_sql = (
+        actor(master2, "aal2")
+        + f"select public.review_privileged_recovery_request_idempotent('{rec_2}', 'approved_awaiting_owner_mfa', 'signed_ticket_authority', 'DOC-PRIM-02', 'controller_attestation', 'DOC-CONC-M2', 'Aprovacao concorrente MASTER 2', 'k-t10-m2');"
+    )
+    racer_m3_sql = (
+        actor(master3, "aal2")
+        + f"select public.review_privileged_recovery_request_idempotent('{rec_2}', 'approved_awaiting_owner_mfa', 'signed_ticket_authority', 'DOC-PRIM-02', 'controller_attestation', 'DOC-CONC-M3', 'Aprovacao concorrente MASTER 3', 'k-t10-m3');"
+    )
+    p_blocker = subprocess.Popen(psql_base + ["-c", blocker_sql], env=env_pg, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    time.sleep(0.15)
+    p_m2 = subprocess.Popen(psql_base + ["-c", racer_m2_sql], env=env_pg, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p_m3 = subprocess.Popen(psql_base + ["-c", racer_m3_sql], env=env_pg, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out_blk, err_blk = p_blocker.communicate(timeout=15)
+    out_m2, err_m2 = p_m2.communicate(timeout=15)
+    out_m3, err_m3 = p_m3.communicate(timeout=15)
+    assert p_blocker.returncode == 0, f"concurrency blocker failed: {err_blk}"
+    outcomes = [(p_m2.returncode, out_m2, err_m2), (p_m3.returncode, out_m3, err_m3)]
+    winners = [o for o in outcomes if o[0] == 0]
+    losers = [o for o in outcomes if o[0] != 0]
+    assert len(winners) == 1 and len(losers) == 1, f"expected 1 winner + 1 loser, got {outcomes}"
+    assert "already finalized" in losers[0][2], f"expected finalized conflict on loser, got: {losers[0][2]}"
+    assert pg.sql(f"select count(*) from public.saas_access_recovery_approvals where recovery_request_id='{rec_2}' and approval_stage='secondary_decision'") == "1"
+    assert pg.sql(f"select private.is_privileged_recovery_dual_approved('{rec_2}')") == "t"
+
+    # T12: Least-privilege grants & RLS on recovery approvals table + anon blocked
+    pg.sql("set role anon; select public.review_privileged_recovery_request_idempotent('%s','approved_awaiting_owner_mfa','a','b','c','d','notes123','k-anon');" % rec_2, succeeds=False, error_code="42501")
+    assert pg.sql(actor(support, "aal2") + "select count(*) from public.saas_access_recovery_approvals;") == "0"
+    assert pg.sql(actor(master1, "aal1") + "select count(*) from public.saas_access_recovery_approvals;") == "0"
+    assert pg.sql(actor(master1, "aal2") + "select count(*) from public.saas_access_recovery_approvals;") == "4"
+    pg.sql(actor(master2, "aal2") + f"insert into public.saas_access_recovery_approvals(recovery_request_id, approval_stage, decision, approver_user_id, approver_auth_aal, evidence_type, evidence_ref, evidence_fingerprint, notes) values ('{rec_2}','secondary_decision','rejected','{master2}','aal2','x','y',repeat('a',64),'direct insert denied');", succeeds=False, error_code="42501")
 
     # 6. Incident secret leak rejection + 24h SLA creation
     pg.sql(actor(master1, "aal2") + f"select public.record_operational_incident_idempotent('{org_a}', 'high', 'auth_authz', 'Falha token', 'Vazou password=123 na sessao', 'L2_engineering', 'k-inc-sec');", succeeds=False, error_code="22023")
     pg.sql(actor(master1, "aal2") + f"select public.record_operational_incident_idempotent('{org_a}', 'high', 'auth_authz', 'Erro repetido AAL2', 'Aumento de falhas 401 no gateway em janela de QA sem PII', 'L2_engineering', 'k-inc-ok');")
 
-    # 7. Compromised access revocation revokes role without deleting charges
+    # 7. Compromised access revocation revokes role without deleting charges (T12 historical control preserved)
     pg.sql(actor(master1, "aal2") + f"select public.revoke_compromised_tenant_access_idempotent('{org_a}', '{admin_a}', 'Conta comprometida em QA isolado', 'k-revoke-1');")
     assert pg.sql(f"select count(*) from public.user_roles where organization_id='{org_a}' and user_id='{admin_a}'") == "0"
     assert pg.sql(f"select count(*) from public.charges where organization_id='{org_a}'") == "1"

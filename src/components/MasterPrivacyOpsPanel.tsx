@@ -9,6 +9,7 @@ import {
   recordBackupRestoreVerification,
   recordOperationalIncident,
   registerPrivilegedRecoveryDecision,
+  reviewPrivilegedRecoveryRequest,
   revokeCompromisedTenantAccess,
   updateOperationalIncidentStatus,
   type AccessRecoveryRequestRow,
@@ -38,17 +39,22 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
   const [verStatus, setVerStatus] = useState<BackupRestoreVerificationRow['verification_status']>('target_unproven')
   const [evidenceSummary, setEvidenceSummary] = useState('')
 
-  // D05 privileged recovery form
+  // D05 privileged recovery Stage 1 (initial request by 1st MASTER AAL2)
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
   const [recOrgId, setRecOrgId] = useState('')
   const [recTargetUser, setRecTargetUser] = useState('')
   const [recTier, setRecTier] = useState<AccessRecoveryRequestRow['account_tier']>('tenant_admin')
-  const [recDecision, setRecDecision] = useState<'pending_dual_evidence' | 'approved_awaiting_owner_mfa' | 'rejected'>('pending_dual_evidence')
-  const [recEv1Type, setRecEv1Type] = useState('signed_ticket_authority')
+  const [recDecision, setRecDecision] = useState<'pending_dual_evidence' | 'rejected'>('pending_dual_evidence')
+  const [recEv1Type] = useState('signed_ticket_authority')
   const [recEv1Ref, setRecEv1Ref] = useState('')
-  const [recEv2Type, setRecEv2Type] = useState('identity_document_check')
-  const [recEv2Ref, setRecEv2Ref] = useState('')
-  const [recSecOperator, setRecSecOperator] = useState('')
   const [recNotes, setRecNotes] = useState('')
+
+  // D05 privileged recovery Stage 2 (independent 2nd MASTER AAL2 review)
+  const [selectedRecoveryId, setSelectedRecoveryId] = useState<string | null>(null)
+  const [rev2Decision, setRev2Decision] = useState<'approved_awaiting_owner_mfa' | 'rejected'>('approved_awaiting_owner_mfa')
+  const [rev2Ev2Type, setRev2Ev2Type] = useState('identity_document_check')
+  const [rev2Ev2Ref, setRev2Ev2Ref] = useState('')
+  const [rev2Notes, setRev2Notes] = useState('')
 
   // D05 revocation form
   const [revOrgId, setRevOrgId] = useState('')
@@ -87,7 +93,14 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
 
   useEffect(() => {
     void loadAll()
-  }, [loadAll])
+    if (typeof client?.auth?.getUser === 'function') {
+      void client.auth.getUser().then(res => {
+        setCurrentUserId(res?.data?.user?.id ?? null)
+      }).catch(() => {
+        setCurrentUserId(null)
+      })
+    }
+  }, [client, loadAll])
 
   async function handleRecordBackup(event: FormEvent) {
     event.preventDefault()
@@ -133,16 +146,54 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
         decision: recDecision,
         evidencePrimaryType: recEv1Type,
         evidencePrimaryRef: recEv1Ref,
-        evidenceSecondaryType: recEv2Ref.trim() ? recEv2Type : null,
-        evidenceSecondaryRef: recEv2Ref.trim() || null,
-        verifiedBySecondary: recSecOperator.trim() || null,
         notes: recNotes,
       })
+      setRecEv1Ref('')
       setRecNotes('')
-      setFeedback('Decisão de recuperação privilegiada registrada com obrigatoriedade de novo MFA pelo titular.')
+      setFeedback(
+        recDecision === 'pending_dual_evidence'
+          ? 'Solicitação registrada. A aprovação requer sessão AAL2 independente de outro operador MASTER ativo.'
+          : 'Solicitação registrada como bloqueada na trilha de auditoria Master.',
+      )
       await loadAll()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao registrar decisão de recuperação.')
+      setError(err instanceof Error ? err.message : 'Falha ao registrar solicitação de recuperação.')
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  const selectedRecovery = selectedRecoveryId
+    ? recoveries.find(r => r.id === selectedRecoveryId && r.status === 'pending_dual_evidence') ?? null
+    : null
+
+  async function handleSecondaryRecoveryReview(event: FormEvent) {
+    event.preventDefault()
+    if (busyAction || !selectedRecovery) return
+    setBusyAction('rec-2')
+    setError('')
+    setFeedback('')
+    try {
+      await reviewPrivilegedRecoveryRequest(client, {
+        recoveryId: selectedRecovery.id,
+        decision: rev2Decision,
+        expectedPrimaryEvidenceType: selectedRecovery.evidence_primary_type,
+        expectedPrimaryEvidenceRef: selectedRecovery.evidence_primary_ref,
+        evidenceSecondaryType: rev2Ev2Ref.trim() ? rev2Ev2Type : null,
+        evidenceSecondaryRef: rev2Ev2Ref.trim() || null,
+        notes: rev2Notes,
+      })
+      setSelectedRecoveryId(null)
+      setRev2Ev2Ref('')
+      setRev2Notes('')
+      setFeedback(
+        rev2Decision === 'approved_awaiting_owner_mfa'
+          ? '2ª aprovação autenticada (MASTER AAL2) concluída. Novo cadastro de MFA pelo titular continua obrigatório.'
+          : 'Solicitação rejeitada pelo 2º operador MASTER em sessão AAL2.',
+      )
+      await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao registrar 2ª decisão de recuperação.')
     } finally {
       setBusyAction('')
     }
@@ -396,10 +447,9 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
             </select>
           </div>
           <div>
-            <label htmlFor="m05-rec-dec">Decisão</label>
-            <select id="m05-rec-dec" value={recDecision} onChange={e => setRecDecision(e.target.value as 'pending_dual_evidence' | 'approved_awaiting_owner_mfa' | 'rejected')}>
-              <option value="pending_dual_evidence">Aguardando 2ª evidência</option>
-              <option value="approved_awaiting_owner_mfa">Aprovada (aguardando novo MFA pelo titular)</option>
+            <label htmlFor="m05-rec-dec">Decisão inicial (1º MASTER AAL2)</label>
+            <select id="m05-rec-dec" value={recDecision} onChange={e => setRecDecision(e.target.value as 'pending_dual_evidence' | 'rejected')}>
+              <option value="pending_dual_evidence">Registrar solicitação (aguardando 2º MASTER AAL2)</option>
               <option value="rejected">Bloqueada (identidade não comprovada)</option>
             </select>
           </div>
@@ -408,21 +458,96 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
             <input id="m05-rec-ev1" value={recEv1Ref} onChange={e => setRecEv1Ref(e.target.value)} placeholder="ID chamado assinado" required />
           </div>
           <div>
-            <label htmlFor="m05-rec-ev2">Referência evidência 2 ({recEv2Type})</label>
-            <input id="m05-rec-ev2" value={recEv2Ref} onChange={e => setRecEv2Ref(e.target.value)} placeholder="ID conferência independente" />
-          </div>
-          <div>
-            <label htmlFor="m05-rec-op2">UUID do 2º operador validador</label>
-            <input id="m05-rec-op2" value={recSecOperator} onChange={e => setRecSecOperator(e.target.value)} placeholder="Obrigatório para aprovar" />
-          </div>
-          <div>
             <label htmlFor="m05-rec-notes">Justificativa sanitizada</label>
             <input id="m05-rec-notes" value={recNotes} onChange={e => setRecNotes(e.target.value)} required />
           </div>
+          <div className="md:col-span-2 text-slate-600 self-center">
+            A identidade do 2º operador é validada exclusivamente pela sessão AAL2 autenticada no servidor (sem auto-declaração de UUID).
+          </div>
           <button type="submit" className="secondary" disabled={busyAction !== ''}>
-            Registrar decisão de recuperação
+            Registrar solicitação de recuperação
           </button>
         </form>
+
+        {selectedRecovery && (
+          <form
+            onSubmit={handleSecondaryRecoveryReview}
+            className="p-3 rounded-md border border-blue-200 bg-blue-50/40 space-y-3 text-xs"
+            data-testid="privileged-recovery-secondary-form"
+          >
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <strong className="text-slate-900">
+                2ª Aprovação Independente (2º Operador MASTER AAL2) · Solicitação {selectedRecovery.id}
+              </strong>
+              <button
+                type="button"
+                className="secondary px-2 py-1 text-xs"
+                onClick={() => setSelectedRecoveryId(null)}
+              >
+                Cancelar revisão
+              </button>
+            </div>
+            <div className="text-slate-700 space-y-0.5">
+              <div>Usuário alvo: <code>{selectedRecovery.target_user_id}</code> · Nível: <strong>{selectedRecovery.account_tier}</strong></div>
+              <div>
+                Evidência 1 vinculada (imutável): <strong>{selectedRecovery.evidence_primary_type}</strong> / <code>{selectedRecovery.evidence_primary_ref}</code>
+              </div>
+              {selectedRecovery.verified_by_primary && (
+                <div>1º operador MASTER: <code>{selectedRecovery.verified_by_primary}</code></div>
+              )}
+            </div>
+            {currentUserId && selectedRecovery.verified_by_primary === currentUserId && (
+              <div role="status" className="p-2 rounded border border-amber-300 bg-amber-50 text-amber-900">
+                Esta sessão pertence ao 1º operador solicitante. Um segundo operador MASTER ativo em sessão AAL2 distinta deve confirmar a aprovação.
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="m05-rev2-dec">Decisão do 2º operador MASTER</label>
+                <select
+                  id="m05-rev2-dec"
+                  value={rev2Decision}
+                  onChange={e => setRev2Decision(e.target.value as 'approved_awaiting_owner_mfa' | 'rejected')}
+                >
+                  <option value="approved_awaiting_owner_mfa">Aprovar (aguardando novo MFA pelo titular)</option>
+                  <option value="rejected">Rejeitar solicitação</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="m05-rev2-ev2-type">Tipo da 2ª evidência independente</label>
+                <input
+                  id="m05-rev2-ev2-type"
+                  value={rev2Ev2Type}
+                  onChange={e => setRev2Ev2Type(e.target.value)}
+                  required={rev2Decision === 'approved_awaiting_owner_mfa'}
+                />
+              </div>
+              <div>
+                <label htmlFor="m05-rev2-ev2-ref">Referência da 2ª evidência independente</label>
+                <input
+                  id="m05-rev2-ev2-ref"
+                  value={rev2Ev2Ref}
+                  onChange={e => setRev2Ev2Ref(e.target.value)}
+                  placeholder="ID conferência independente distinta"
+                  required={rev2Decision === 'approved_awaiting_owner_mfa'}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label htmlFor="m05-rev2-notes">Justificativa sanitizada do 2º operador</label>
+                <input
+                  id="m05-rev2-notes"
+                  value={rev2Notes}
+                  onChange={e => setRev2Notes(e.target.value)}
+                  placeholder="Mín. 5 caracteres (sem segredos/CPF)"
+                  required
+                />
+              </div>
+              <button type="submit" className="primary self-end" disabled={busyAction !== ''}>
+                Confirmar 2ª decisão (MASTER AAL2)
+              </button>
+            </div>
+          </form>
+        )}
 
         <form onSubmit={handleRevokeAccess} className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs pt-3 border-t border-slate-200">
           <div>
@@ -443,13 +568,50 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
         </form>
 
         {recoveries.length > 0 && (
-          <div className="text-xs space-y-1">
-            {recoveries.slice(0, 5).map(r => (
-              <div key={r.id} className="p-2 rounded border border-slate-200 bg-white flex justify-between flex-wrap gap-2">
-                <span><strong>{r.account_tier}</strong> · {r.recovery_kind} · {r.status}</span>
-                <span>Novo MFA titular obrigatório: {r.requires_owner_mfa_reenroll ? 'Sim' : 'Não'}</span>
-              </div>
-            ))}
+          <div className="text-xs space-y-2">
+            {recoveries.slice(0, 10).map(r => {
+              const isLegacyUnverified =
+                Boolean(r.legacy_unverified_approval)
+                || (r.status === 'approved_awaiting_owner_mfa' && r.dual_approval_verified === false)
+              return (
+                <div key={r.id} className="p-2.5 rounded border border-slate-200 bg-white space-y-1">
+                  <div className="flex justify-between items-center flex-wrap gap-2">
+                    <span>
+                      <strong>{r.account_tier}</strong> · {r.recovery_kind} · {r.status}
+                      {r.dual_approval_verified ? ' · Dupla aprovação AAL2 comprovada' : ''}
+                    </span>
+                    <span>Novo MFA titular obrigatório: {r.requires_owner_mfa_reenroll ? 'Sim' : 'Não'}</span>
+                  </div>
+                  <div className="text-slate-600 flex justify-between items-center flex-wrap gap-2">
+                    <span>
+                      Evidência 1: {r.evidence_primary_type} ({r.evidence_primary_ref})
+                      {r.evidence_secondary_ref ? ` · Evidência 2: ${r.evidence_secondary_type ?? ''} (${r.evidence_secondary_ref})` : ''}
+                    </span>
+                    {r.status === 'pending_dual_evidence' && (
+                      <button
+                        type="button"
+                        className="secondary px-2 py-1 text-xs"
+                        disabled={busyAction !== ''}
+                        onClick={() => {
+                          setSelectedRecoveryId(r.id)
+                          setRev2Decision('approved_awaiting_owner_mfa')
+                          setRev2Ev2Ref('')
+                          setRev2Notes('')
+                          setError('')
+                        }}
+                      >
+                        Revisar como 2º MASTER AAL2
+                      </button>
+                    )}
+                  </div>
+                  {isLegacyUnverified && (
+                    <div className="p-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900">
+                      Registro legado sem dupla aprovação AAL2 comprovada (não autorizado automaticamente).
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
       </section>
