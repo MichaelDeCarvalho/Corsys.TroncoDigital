@@ -347,6 +347,7 @@ export function MfaGate({ client, children, onSignOut }: {
 
     const authorizationId = enrollmentStatus.authorization_id
     const flow = enrollmentStatus.authorization_flow
+    let factorCreated = false
 
     locked.current = true
     setPending(true)
@@ -418,15 +419,15 @@ export function MfaGate({ client, children, onSignOut }: {
         issuer: 'Corsys Tronco Digital',
         friendlyName,
       })
-      if (enrolled.error || !enrolled.data?.id || !enrolled.data.totp?.qr_code || !enrolled.data.totp?.secret) {
-        throw Error('Enrollment payload invalid')
-      }
+      if (enrolled.error || !enrolled.data?.id) throw Error('Enrollment failed')
+      inFlightFactorIdRef.current = enrolled.data.id
+      factorCreated = true
+      if (!enrolled.data.totp?.qr_code || !enrolled.data.totp?.secret) throw Error('Enrollment payload invalid')
 
       const qrDataUrl = buildSafeTotpQrDataUrl(enrolled.data.totp.qr_code)
       const manualSecretRaw = normalizeManualTotpSecret(enrolled.data.totp.secret)
       const manualSecretFormatted = formatManualTotpSecret(manualSecretRaw)
 
-      inFlightFactorIdRef.current = enrolled.data.id
       if (mounted.current) {
         setEnrollmentDraft({
           factorId: enrolled.data.id,
@@ -440,7 +441,9 @@ export function MfaGate({ client, children, onSignOut }: {
       }
     } catch {
       if (mounted.current) {
-        setError('Não foi possível iniciar o cadastro do autenticador. Verifique sua conexão e tente novamente.')
+        setError(factorCreated
+          ? 'O cadastro foi iniciado, mas não foi possível preparar o QR Code com segurança. Tente iniciar novamente. Se persistir, contate o suporte.'
+          : 'Não foi possível iniciar o cadastro do autenticador. Tente novamente. Se persistir, contate o suporte.')
       }
     } finally {
       locked.current = false
