@@ -112,8 +112,8 @@ alter table public.platform_staff
 --    eb360b7e-13ea-4c2b-b6c0-53342723d65e) default safely to
 --    'legacy_unclassified' without UPDATE/DELETE and are NEVER treated as
 --    'production_recovery'. New requests created post-migration receive a
---    server-assigned immutable purpose ('production_recovery' or
---    'qa_homologation_fixture').
+--    explicit validated immutable purpose for recovery; terminal compromised-access
+--    revocations are separately classified as 'security_revocation'.
 -- ----------------------------------------------------------------------------
 
 alter table public.saas_access_recovery_requests
@@ -126,8 +126,11 @@ alter table public.saas_access_recovery_requests
       operational_purpose in (
         'legacy_unclassified',
         'production_recovery',
-        'qa_homologation_fixture'
+        'qa_homologation_fixture',
+        'security_revocation'
       )
+      and (operational_purpose <> 'security_revocation'
+        or (recovery_kind = 'compromised_revocation' and status = 'revoked_access'))
     );
 
 -- ----------------------------------------------------------------------------
@@ -862,6 +865,18 @@ set search_path = ''
 as $$
 begin
   if tg_op = 'INSERT' then
+    -- Preserve the dedicated, already-authorized compromised-access revocation path.
+    -- Its existing ADR-0057 security guard still validates the authenticated actor,
+    -- permission and terminal status. A revocation is never recovery authorization.
+    if new.recovery_kind = 'compromised_revocation' and new.status = 'revoked_access' then
+      if new.operational_purpose is distinct from 'legacy_unclassified'
+         and new.operational_purpose is distinct from 'security_revocation' then
+        raise exception 'invalid purpose for terminal security revocation' using errcode = '22023';
+      end if;
+      new.operational_purpose := 'security_revocation';
+      return new;
+    end if;
+
     if new.operational_purpose is null or new.operational_purpose = 'legacy_unclassified' then
       raise exception 'new recovery requests must declare an explicit server-assigned operational_purpose'
         using errcode = '22023';

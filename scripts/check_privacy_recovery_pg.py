@@ -745,6 +745,7 @@ def run_pg_gate() -> None:
     # Omitted/invalid purpose and explicit operational purpose with fixture markers must fail closed.
     pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent(null, '{master3}', 'platform_master', 'mfa_reset_review', 'pending_dual_evidence', 'identity_document_check', 'DOC-NOPURPOSE', null, null, null, 'Solicitacao inicial sem finalidade', 'k-t18-no-purpose');", succeeds=False, error_code="22023")
     pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent(null, '{master3}', 'platform_master', 'mfa_reset_review', 'pending_dual_evidence', 'identity_document_check', 'DOC-BADPURPOSE', null, null, null, 'Solicitacao inicial', 'k-t18-bad-purpose', 'legacy_unclassified');", succeeds=False, error_code="22023")
+    pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent(null, '{master3}', 'platform_master', 'mfa_reset_review', 'pending_dual_evidence', 'identity_document_check', 'DOC-BADPURPOSE', null, null, null, 'Solicitacao inicial', 'k-t18-revocation-purpose', 'security_revocation');", succeeds=False, error_code="22023")
     pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent(null, '{master3}', 'platform_master', 'mfa_reset_review', 'pending_dual_evidence', 'identity_document_check', 'DOC-H01-FIXTURE', null, null, null, 'Ensaio H01 homologacao ficticio', 'k-t18-qa-as-op', 'production_recovery');", succeeds=False, error_code="22023")
     rec_h01 = json.loads(pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent(null, '{master3}', 'platform_master', 'mfa_reset_review', 'pending_dual_evidence', 'identity_document_check', 'DOC-H01-NEUTRAL', null, null, null, 'Validacao operacional de controle', 'k-t18-h01-s1', 'qa_homologation_fixture');").splitlines()[-1])["recovery_id"]
     assert pg.sql(f"select operational_purpose from public.saas_access_recovery_requests where id='{rec_h01}'") == "qa_homologation_fixture"
@@ -952,7 +953,20 @@ def run_pg_gate() -> None:
     # 7. Compromised access revocation revokes role without deleting charges + supersedes post-migration dual-approved recovery (MFA-08)
     rec_admin_rev = json.loads(pg.sql(actor(master1, "aal2") + f"select public.register_privileged_recovery_decision_idempotent('{org_a}', '{admin_a}', 'tenant_admin', 'mfa_reset_review', 'pending_dual_evidence', 'identity_document_check', 'DOC-ADM-REV-1', null, null, null, 'Solicitacao que sera superada por revogacao', 'k-s7-rev-s1', 'production_recovery');").splitlines()[-1])["recovery_id"]
     pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_admin_rev}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-ADM-REV-1', 'controller_attestation', 'DOC-ADM-REV-2', 'Aprovacao antes da revogacao de acesso', 'k-s7-rev-s2');")
-    pg.sql(actor(master1, "aal2") + f"select public.revoke_compromised_tenant_access_idempotent('{org_a}', '{admin_a}', 'Conta comprometida em QA isolado', 'k-revoke-1');")
+    # The old revocation RPC must remain callable without a recovery-purpose argument.
+    # Its role checks remain unchanged; neither a VIEWER nor MASTER/AAL1 may revoke access.
+    revoke_call = f"select public.revoke_compromised_tenant_access_idempotent('{org_a}', '{admin_a}', 'Conta comprometida em QA isolado', 'k-revoke-1');"
+    pg.sql(actor(member_a_user, "aal1") + revoke_call, succeeds=False, error_code="42501")
+    pg.sql(actor(master1, "aal1") + revoke_call, succeeds=False, error_code="42501")
+    assert int(pg.sql(f"select count(*) from public.user_roles where organization_id='{org_a}' and user_id='{admin_a}'")) > 0
+    revoked = json.loads(pg.sql(actor(master1, "aal2") + revoke_call).splitlines()[-1])
+    revoked_id = revoked["recovery_id"]
+    assert revoked["status"] == "revoked_access"
+    assert pg.sql(f"select operational_purpose from public.saas_access_recovery_requests where id='{revoked_id}'") == "security_revocation"
+    assert pg.sql(f"select eligible::text || ':' || coalesce(ineligible_reason,'ok') from private.recovery_mfa_eligibility('{revoked_id}')") == "false:status_not_approved"
+    assert json.loads(pg.sql(actor(master1, "aal2") + revoke_call).splitlines()[-1]) == revoked
+    pg.sql(f"update public.saas_access_recovery_requests set operational_purpose='production_recovery' where id='{revoked_id}';", succeeds=False, error_code="55000")
+    pg.sql(actor(master1, "aal2") + f"select public.authorize_mfa_enrollment_idempotent('{admin_a}','authorized_recovery','{revoked_id}',24,'Revogacao nao autoriza recadastramento','k-t22-rev-only');", succeeds=False, error_code="42501")
     assert pg.sql(f"select count(*) from public.user_roles where organization_id='{org_a}' and user_id='{admin_a}'") == "0"
     assert pg.sql(f"select count(*) from public.charges where organization_id='{org_a}'") == "1"
     assert pg.sql(f"select eligible::text || ':' || coalesce(ineligible_reason,'ok') from private.recovery_mfa_eligibility('{rec_admin_rev}')") == "false:superseded_by_revocation"

@@ -80,7 +80,7 @@ export interface AccessRecoveryRequestRow {
   secondary_auth_aal?: string | null
   dual_approval_verified?: boolean
   legacy_unverified_approval?: boolean
-  operational_purpose?: 'legacy_unclassified' | 'production_recovery' | 'qa_homologation_fixture'
+  operational_purpose?: 'legacy_unclassified' | 'production_recovery' | 'qa_homologation_fixture' | 'security_revocation'
   mfa_reenroll_eligible?: boolean
   mfa_reenroll_ineligible_reason?: string | null
   mfa_approval_expires_at?: string | null

@@ -1,3 +1,11 @@
+## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
+
+- HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.
+- Correção candidata: classificação server-side `security_revocation` exclusivamente para `compromised_revocation / revoked_access`, sem depender de texto. A guarda ADR-0057 de ator, autorização e imutabilidade permanece intacta; a finalidade não pode ser usada no RPC de registro de recuperação nem habilitar recadastramento. Testes adicionais de negativa VIEWER/AAL1, replay, imutabilidade, supressão da elegibilidade e preservação dos fatos. Nenhum registro histórico é alterado.
+- CI do novo candidato pendente. Sem merge, migration aplicada, deploy, Auth hospedado, Gemini/Work ou PROD.
+
+---
+
 ## MFA — checkpoint de integração PR #97 (16/12/2026)
 
 SEC-V35-MFA-ENROLL-001 permanece requisito obrigatório da V35. Candidato R2 em branch de revisão; CI identificou duas incompatibilidades nos testes descartáveis. Ajustes delimitados ao contrato SQLSTATE T17, fixture de backup PG17 e controles residuais de finalidade/lease. Sem expansão de escopo e sem produção. Novo CI pendente.

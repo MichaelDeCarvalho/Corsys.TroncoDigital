@@ -117,3 +117,11 @@ Adota-se governança em três camadas (**Supabase Auth/GoTrue + PostgreSQL/Postg
 - Finalidade explícita obrigatória, validada no servidor e registrada imutavelmente pelo primeiro MASTER/AAL2; a segunda aprovação independente visualiza a finalidade. Sem finalidade ou valor inválido, rejeitar; registros históricos e homologação permanecem inelegíveis. A classificação não pretende detectar automaticamente todos os dados fictícios: marcadores textuais são defesa complementar. O contrato legado sem finalidade rejeita novas solicitações; cliente e migration devem ser publicados de forma coordenada.
 - Verificação do claim e finalização exigem lease de dois minutos e ator/claim correspondentes; testes negativos cobrem claim expirado e ator distinto. A revalidação anterior a uma chamada externa não torna a chamada Auth Admin atômica com o PostgreSQL; reconciliação auditada e homologação real continuam obrigatórias.
 - Correções em branch de revisão, aguardando novo CI. Sem merge, deploy, migration ou alterações em Auth hospedado.
+
+## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
+
+- HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.
+- Correção candidata: classificação server-side `security_revocation` exclusivamente para `compromised_revocation / revoked_access`, sem depender de texto. A guarda ADR-0057 de ator, autorização e imutabilidade permanece intacta; a finalidade não pode ser usada no RPC de registro de recuperação nem habilitar recadastramento. Testes adicionais de negativa VIEWER/AAL1, replay, imutabilidade, supressão da elegibilidade e preservação dos fatos. Nenhum registro histórico é alterado.
+- CI do novo candidato pendente. Sem merge, migration aplicada, deploy, Auth hospedado, Gemini/Work ou PROD.
+
+---
