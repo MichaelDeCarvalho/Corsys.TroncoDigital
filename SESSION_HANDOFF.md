@@ -1,3 +1,10 @@
+## Checkpoint Chat — PR #97, CI T21 (17/12/2026)
+
+- Commit `7aed2f1046496f52af6a5f4efc42a682fff63c5e`: 784/784 Vitest em 100 arquivos, static/frontend/onboarding PASS. Backup/restore descartável PG17 49964583046 PASS, paridade origem/destino e manifesto sanitizado publicado (artifact 17076030447); não comprova RPO/RTO produtivo.
+- Foundation 49964583062, job 154007763627, chegou a T21 e falhou na asserção positiva de belongs_to_org para member_a_user, que tinha apenas member_user_links e nenhum user_roles. Corrigida exclusivamente a fixture descartável: provar negativa sem RBAC, vincular VIEWER em A antes do reset de outra identidade e provar A permitido/B negado antes e depois. Não alterar a autorização do produto nem enfraquecer RLS. Novo CI pendente; sem merge/deploy/DEV/PROD.
+
+---
+
 ## Checkpoint Chat — PR #97 MFA-R2, integração controlada (16/12/2026)
 
 - Base `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622`; candidato recebido `1de7714b902f4fb08d009c4868767217d9e9913a`, 24 arquivos, +8287/-108 após remoção de duas linhas em branco. PR aberto em draft, sem merge.

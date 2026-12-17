@@ -880,6 +880,12 @@ def run_pg_gate() -> None:
     pg.sql(actor(master2, "aal2") + f"select public.review_privileged_recovery_request_idempotent('{rec_non_admin}', 'approved_awaiting_owner_mfa', 'identity_document_check', 'DOC-NONADM-1', 'controller_attestation', 'DOC-NONADM-2', 'Aprovacao papel nao canonico', 'k-t21-nonadm-s2');")
     assert pg.sql(f"select eligible::text || ':' || coalesce(ineligible_reason,'ok') from private.recovery_mfa_eligibility('{rec_non_admin}')") == "false:target_account_ineligible"
     pg.sql(actor(master1, "aal2") + f"select public.authorize_mfa_enrollment_idempotent('{admin_a}','authorized_recovery','{rec_non_admin}',24,'Papel nao ADMIN bloqueado','k-t21-nonadm-auth');", succeeds=False, error_code="42501")
+    # member_a_user was seeded only with member_user_links for the data-subject RPCs.
+    # Preserve that distinction: belongs_to_org requires a real RBAC link, not a member link.
+    assert pg.sql(actor(member_a_user, "aal1") + f"select private.belongs_to_org('{org_a}');") == "f"
+    pg.sql(f"insert into public.user_roles(organization_id, user_id, role_id) values ('{org_a}', '{member_a_user}', (select id from public.roles where organization_id='{org_a}' and code='VIEWER'));")
+    assert pg.sql(actor(member_a_user, "aal1") + f"select private.belongs_to_org('{org_a}');") == "t"
+    assert pg.sql(actor(member_a_user, "aal1") + f"select private.belongs_to_org('{org_b}');") == "f"
     # Grant canonical ADMIN role to admin_a in org_a (single-org) -> rec_non_admin now eligible with operational_purpose = 'production_recovery'
     pg.sql(f"insert into public.user_roles(organization_id, user_id, role_id) values ('{org_a}', '{admin_a}', (select id from public.roles where organization_id='{org_a}' and code='ADMIN'));")
     conc_auth_res = json.loads(pg.sql(actor(master1, "aal2") + f"select public.authorize_mfa_enrollment_idempotent('{admin_a}','authorized_recovery','{rec_non_admin}',24,'Autorizacao concorrencia admin_a','k-t21-auth');").splitlines()[-1])
@@ -889,6 +895,7 @@ def run_pg_gate() -> None:
     assert pg.sql(f"select mfa_enrollment_status from public.tenant_privileged_mfa_states where organization_id='{org_a}' and user_id='{admin_a}'") == "recovery_pending_reenroll"
     pg.sql(actor(admin_a, "aal1") + f"select public.read_tenant_retention_posture('{org_a}');", succeeds=False, error_code="42501")
     assert pg.sql(actor(member_a_user, "aal1") + f"select private.belongs_to_org('{org_a}');") == "t"
+    assert pg.sql(actor(member_a_user, "aal1") + f"select private.belongs_to_org('{org_b}');") == "f"
     # Seed 2 real verified TOTP factors & AAL2 sessions for the 2-connection concurrency race
     pg.sql(
         f"insert into auth.mfa_factors(id, user_id, friendly_name, factor_type, status, created_at) values "
