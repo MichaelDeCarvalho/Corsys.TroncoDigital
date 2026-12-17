@@ -170,6 +170,25 @@ psql "$SOURCE_CONN" -X -v ON_ERROR_STOP=1 -f scripts/v35_m05_prepare_source_db.s
 log "[3/7] Aplicando migrations do repositório em ordem na origem..."
 MIGRATION_COUNT=0
 for migration in $(ls -1 supabase/migrations/*.sql | sort); do
+  if [[ "${migration##*/}" == "20261216120000_v35_m05_mfa_enrollment_governance.sql" ]]; then
+    # A fixture MASTER já existente deve ser reconciliada pela migration real.
+    # Este runner é restrito a bancos descartáveis pelas guardas anteriores.
+    psql "$SOURCE_CONN" -X -v ON_ERROR_STOP=1 <<'SQL' > /dev/null
+BEGIN;
+INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at, created_at, updated_at)
+VALUES ('00000000-0000-4000-8000-000000000099', 'master.platform@corsys.synthetic',
+        '{"name":"Operador Master"}'::jsonb, now(), now(), now());
+INSERT INTO public.platform_staff (user_id, role, active)
+VALUES ('00000000-0000-4000-8000-000000000099', 'MASTER', true);
+INSERT INTO auth.mfa_factors (id, user_id, friendly_name, factor_type, status)
+VALUES ('00000000-0000-4000-8000-000000008099', '00000000-0000-4000-8000-000000000099',
+        'Synthetic TOTP metadata', 'totp', 'verified');
+INSERT INTO auth.sessions (id, user_id, aal, factor_id, not_after)
+VALUES ('00000000-0000-4000-8000-000000007099', '00000000-0000-4000-8000-000000000099',
+        'aal2', '00000000-0000-4000-8000-000000008099', now() + interval '1 day');
+COMMIT;
+SQL
+  fi
   psql "$SOURCE_CONN" -X -v ON_ERROR_STOP=1 -f "$migration" > /dev/null
   MIGRATION_COUNT=$((MIGRATION_COUNT + 1))
 done

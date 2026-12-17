@@ -897,8 +897,8 @@ create trigger saas_access_recovery_requests_purpose_guard
   before insert or update on public.saas_access_recovery_requests
   for each row execute function private.guard_saas_access_recovery_operational_purpose();
 
--- R1-05: Keep exact 12-arg signature of register_privileged_recovery_decision_idempotent
--- while deterministically assigning server-protected operational_purpose on new rows.
+-- R1-05: New requests require an explicit, validated purpose from the authenticated MASTER.
+-- No text heuristic or omitted purpose can grant operational recovery eligibility.
 create or replace function public.register_privileged_recovery_decision_idempotent(
   p_organization_id uuid,
   p_target_user_id uuid,
@@ -911,7 +911,8 @@ create or replace function public.register_privileged_recovery_decision_idempote
   p_evidence_secondary_ref text,
   p_verified_by_secondary uuid,
   p_notes text,
-  p_idempotency_key text
+  p_idempotency_key text,
+  p_operational_purpose text
 )
 returns jsonb
 language plpgsql
@@ -984,12 +985,18 @@ begin
     raise exception 'recovery records cannot contain passwords, OTPs, tokens or secrets' using errcode = '22023';
   end if;
 
-  -- Deterministic server-side classification (cannot be altered post-INSERT)
-  if private.m05_is_homologation_fixture_text(v_clean_notes)
-     or private.m05_is_homologation_fixture_text(v_ev1_ref) then
-    v_operational_purpose := 'qa_homologation_fixture';
-  else
-    v_operational_purpose := 'production_recovery';
+  -- The primary MASTER explicitly attests the purpose; the server validates
+  -- and persists it immutably. Text checks are only a supplementary rejection.
+  if p_operational_purpose is null
+     or p_operational_purpose not in ('production_recovery', 'qa_homologation_fixture') then
+    raise exception 'explicit operational purpose required for new recovery request' using errcode = '22023';
+  end if;
+  v_operational_purpose := p_operational_purpose;
+  if v_operational_purpose = 'production_recovery'
+     and (private.m05_is_homologation_fixture_text(v_clean_notes)
+       or private.m05_is_homologation_fixture_text(v_ev1_ref)) then
+    raise exception 'homologation or fictional fixture markers cannot be classified as production_recovery'
+      using errcode = '22023';
   end if;
 
   v_existing := private.m05_idempotency_begin(
@@ -1086,6 +1093,39 @@ begin
   );
   perform private.m05_idempotency_complete(coalesce(p_organization_id::text, 'platform'), p_idempotency_key, v_result);
   return v_result;
+end;
+$$;
+
+revoke all on function public.register_privileged_recovery_decision_idempotent(
+  uuid, uuid, text, text, text, text, text, text, text, uuid, text, text, text
+) from public, anon;
+grant execute on function public.register_privileged_recovery_decision_idempotent(
+  uuid, uuid, text, text, text, text, text, text, text, uuid, text, text, text
+) to authenticated;
+
+-- Older clients must fail closed; absence of a purpose is never operational intent.
+create or replace function public.register_privileged_recovery_decision_idempotent(
+  p_organization_id uuid,
+  p_target_user_id uuid,
+  p_account_tier text,
+  p_recovery_kind text,
+  p_decision text,
+  p_evidence_primary_type text,
+  p_evidence_primary_ref text,
+  p_evidence_secondary_type text,
+  p_evidence_secondary_ref text,
+  p_verified_by_secondary uuid,
+  p_notes text,
+  p_idempotency_key text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.require_platform_staff('MASTER');
+  raise exception 'explicit operational purpose required for new recovery request' using errcode = '22023';
 end;
 $$;
 
@@ -2604,6 +2644,7 @@ begin
       and a.old_factors_reset_status = 'in_progress'
       and a.old_factors_reset_claim_id = p_claim_id
       and a.old_factors_reset_claimed_by = p_actor_user_id
+      and a.old_factors_reset_claimed_at > now() - interval '2 minutes'
       and private.is_privileged_recovery_dual_approved(a.recovery_request_id)
   );
 end;
@@ -2666,8 +2707,12 @@ begin
      or v_auth.expires_at <= v_now
      or v_auth.old_factors_reset_status <> 'in_progress'
      or v_auth.target_user_id = p_actor_user_id
-     or (v_auth.old_factors_reset_claim_id is not null
-         and p_claim_id is distinct from v_auth.old_factors_reset_claim_id) then
+     or v_auth.old_factors_reset_claim_id is null
+     or p_claim_id is distinct from v_auth.old_factors_reset_claim_id
+     or v_auth.old_factors_reset_claimed_by is distinct from p_actor_user_id
+     or v_auth.old_factors_reset_claimed_at is null
+     or v_auth.old_factors_reset_claimed_at <= v_now - interval '2 minutes'
+     or not private.is_privileged_recovery_dual_approved(v_auth.recovery_request_id) then
     raise exception 'factor reset claim is not active' using errcode = 'PT409';
   end if;
 
@@ -3410,5 +3455,7 @@ $$;
 
 revoke all on function public.list_access_recovery_requests(integer) from public, anon;
 grant execute on function public.list_access_recovery_requests(integer) to authenticated;
+
+notify pgrst, 'reload schema';
 
 commit;

@@ -51,6 +51,7 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
   const [recTargetUser, setRecTargetUser] = useState('')
   const [recTier, setRecTier] = useState<AccessRecoveryRequestRow['account_tier']>('tenant_admin')
   const [recDecision, setRecDecision] = useState<'pending_dual_evidence' | 'rejected'>('pending_dual_evidence')
+  const [recPurpose, setRecPurpose] = useState<'' | 'production_recovery' | 'qa_homologation_fixture'>('')
   const [recEv1Type] = useState('signed_ticket_authority')
   const [recEv1Ref, setRecEv1Ref] = useState('')
   const [recNotes, setRecNotes] = useState('')
@@ -149,7 +150,9 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
     setError('')
     setFeedback('')
     try {
+      if (!recPurpose) throw new Error('Selecione a finalidade operacional da solicitação.')
       await registerPrivilegedRecoveryDecision(client, {
+        operationalPurpose: recPurpose,
         organizationId: recOrgId.trim() || null,
         targetUserId: recTargetUser,
         accountTier: recTier,
@@ -161,6 +164,7 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
       })
       setRecEv1Ref('')
       setRecNotes('')
+      setRecPurpose('')
       setFeedback(
         recDecision === 'pending_dual_evidence'
           ? 'Solicitação registrada. A aprovação requer sessão AAL2 independente de outro operador MASTER ativo.'
@@ -544,6 +548,14 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
             </select>
           </div>
           <div>
+            <label htmlFor="m05-rec-purpose">Finalidade da recuperação</label>
+            <select id="m05-rec-purpose" value={recPurpose} onChange={e => setRecPurpose(e.target.value as '' | 'production_recovery' | 'qa_homologation_fixture')} required>
+              <option value="">Selecione a finalidade</option>
+              <option value="production_recovery">Recuperação operacional</option>
+              <option value="qa_homologation_fixture">Homologação — sem autorização de recadastramento</option>
+            </select>
+          </div>
+          <div>
             <label htmlFor="m05-rec-dec">Decisão inicial (1º MASTER AAL2)</label>
             <select id="m05-rec-dec" value={recDecision} onChange={e => setRecDecision(e.target.value as 'pending_dual_evidence' | 'rejected')}>
               <option value="pending_dual_evidence">Registrar solicitação (aguardando 2º MASTER AAL2)</option>
@@ -586,6 +598,7 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
             </div>
             <div className="text-slate-700 space-y-0.5">
               <div>Usuário alvo: <code>{selectedRecovery.target_user_id}</code> · Nível: <strong>{selectedRecovery.account_tier}</strong></div>
+              <div>Finalidade registrada (imutável): <strong>{selectedRecovery.operational_purpose === 'production_recovery' ? 'Recuperação operacional' : selectedRecovery.operational_purpose === 'qa_homologation_fixture' ? 'Homologação — sem autorização de recadastramento' : 'Histórica não classificada — inelegível'}</strong></div>
               <div>
                 Evidência 1 vinculada (imutável): <strong>{selectedRecovery.evidence_primary_type}</strong> / <code>{selectedRecovery.evidence_primary_ref}</code>
               </div>

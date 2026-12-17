@@ -186,6 +186,7 @@ export async function registerPrivilegedRecoveryDecision(
     targetUserId: string
     accountTier: AccessRecoveryRequestRow['account_tier']
     recoveryKind: AccessRecoveryRequestRow['recovery_kind']
+    operationalPurpose: 'production_recovery' | 'qa_homologation_fixture'
     decision: 'pending_dual_evidence' | 'rejected'
     evidencePrimaryType: string
     evidencePrimaryRef: string
@@ -201,7 +202,12 @@ export async function registerPrivilegedRecoveryDecision(
   const cleanNotes = assertNoSecretOrPii(params.notes, 'Justificativa')
   const cleanRef1 = assertNoSecretOrPii(params.evidencePrimaryRef, 'Referência primária')
 
+  if (params.operationalPurpose !== 'production_recovery' && params.operationalPurpose !== 'qa_homologation_fixture') {
+    throw new Error('Selecione a finalidade operacional da solicitação.')
+  }
+
   const { data, error } = await client.rpc('register_privileged_recovery_decision_idempotent', {
+    p_operational_purpose: params.operationalPurpose,
     p_organization_id: orgId,
     p_target_user_id: targetUserId,
     p_account_tier: params.accountTier,

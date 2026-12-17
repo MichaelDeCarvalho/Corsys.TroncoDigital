@@ -746,3 +746,7 @@ M04.03-C proposta: expor trilha cronológica de eventos do chamado no detalhe Ma
 - **Portabilidade integral e fronteira de isolamento (`D02` — `create_tenant_portability_export_idempotent`):**
   - Cobertura de 41 datasets do tenant autorizado (incluindo mapeamentos contábeis M03 e histórico comercial/suporte M04), filtrando estritamente `saas_support_tickets` para `ticket_scope = 'tenant'` e `saas_support_ticket_messages` para `visibility = 'customer'` (impedindo vazamento de notas internas e chamados internos Master).
   - Manifesto declara explicitamente `binary_files_included: false` para `eligible_attachments` (inventário de metadados e hashes SHA-256, distinto do download binário de objetos do Storage privado).
+
+### SEC-V35-MFA-ENROLL-001 — checkpoint PR #97
+
+Ajustes residuais candidatos: lease ativo exigido no verify/finish, finalidade obrigatória e imutável, sem classificação operacional por ausência de marcadores. A aprovação independente continua necessária. A chamada externa Auth Admin não é transação PostgreSQL; reconciliação e teste Auth/JWT reais permanecem obrigatórios. Aguardar CI, revisão e autorização de implantação DEV. Nenhum controle aprovado por ausência de teste.

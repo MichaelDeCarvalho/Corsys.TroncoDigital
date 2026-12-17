@@ -104,6 +104,8 @@ describe('MasterPrivacyOpsPanel (M05 Entregas D-F)', () => {
     expect(screen.queryByRole('option', { name: /Aprovada/i })).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('UUID do usuário alvo'), { target: { value: USER_ID } })
+    expect(screen.getByLabelText('Finalidade da recuperação')).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('Finalidade da recuperação'), { target: { value: 'production_recovery' } })
     fireEvent.change(screen.getByLabelText(/Referência evidência 1/), { target: { value: 'TICKET-42' } })
     fireEvent.change(screen.getByLabelText('Justificativa sanitizada'), { target: { value: 'Validação inicial + chamado formal' } })
     fireEvent.click(screen.getByRole('button', { name: 'Registrar solicitação de recuperação' }))
@@ -113,6 +115,7 @@ describe('MasterPrivacyOpsPanel (M05 Entregas D-F)', () => {
         'register_privileged_recovery_decision_idempotent',
         expect.objectContaining({
           p_target_user_id: USER_ID,
+          p_operational_purpose: 'production_recovery',
           p_decision: 'pending_dual_evidence',
           p_evidence_primary_ref: 'TICKET-42',
           p_evidence_secondary_type: null,
@@ -287,6 +290,7 @@ describe('MasterPrivacyOpsPanel (M05 Entregas D-F)', () => {
         targetUserId: USER_ID,
         accountTier: 'tenant_admin',
         recoveryKind: 'privileged_recovery',
+        operationalPurpose: 'production_recovery',
         decision: 'approved_awaiting_owner_mfa' as unknown as 'pending_dual_evidence',
         evidencePrimaryType: 'signed_ticket_authority',
         evidencePrimaryRef: 'TICKET-99',

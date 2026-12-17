@@ -1,3 +1,12 @@
+## Checkpoint Chat — PR #97 MFA-R2, integração controlada (16/12/2026)
+
+- Base `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622`; candidato recebido `1de7714b902f4fb08d009c4868767217d9e9913a`, 24 arquivos, +8287/-108 após remoção de duas linhas em branco. PR aberto em draft, sem merge.
+- CI 49962737805: static/frontend/onboarding PASS. Job M05 inicialmente bloqueado pelo Docker Hub 403; repetição 154003573677 atingiu T17, reprovado por SQLSTATE esperado 42501 vs real 22023 (fator não TOTP recusado). Backup 49962737729 reprovou por ausência de auth.mfa_factors na fixture descartável, antes do restore.
+- Correção candidata: fixture de backup com metadados Auth e MASTER legado reconciliado, checks AAL1/AAL2 sem sessão e AAL2 vinculado; asserção T17 preserva rejeição. Lease verificado no verify/finish; finalidade explícita validada pelo servidor, imutável, visível à segunda aprovação; contrato legado sem finalidade fail-closed. Verificação de regressão pendente no novo CI.
+- Próximo: gates do novo HEAD do PR #97; tratar somente falhas comprovadas. Sem Sync/Push Gemini, sem Work, sem merge, sem deploy/migration/Auth real e sem PROD.
+
+---
+
 ## M05 — Cadastramento Inicial e Recadastramento Autorizado de MFA `SEC-V35-MFA-ENROLL-001` / `R2` preparado em patch (`ADR-0058`, 16/12/2026)
 
 - **Microentrega ativa:** `SEC-V35-MFA-ENROLL-001-R2` — Correção residual delimitada dos achados `R1-01` a `R1-05` sobre `R1` (`MFA-01` a `MFA-08`) no cadastramento inicial e recadastramento autorizado de MFA pela interface (`M05`, requisito obrigatório V35).
