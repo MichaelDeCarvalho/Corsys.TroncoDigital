@@ -1,3 +1,13 @@
+## ADR-0058 — Governança MFA (17/12/2026)
+
+| Migration Git | Versão remota DEV | Estado |
+|---|---|---|
+| `20261216120000_v35_m05_mfa_enrollment_governance.sql` | `20261217153533` | Aplicada e relida |
+
+Blob Git `4f57f92080e85a9327741b5b26ea817751a3b098`, HEAD funcional `7c32c8be0a723fb853c7b4e3fcd1f3c735a8430c`. Duas tentativas interrompidas foram reconciliadas sem DDL parcial, seguida de uma aplicação bem-sucedida. 2 MASTER enrolled e AAL2 vinculado, 3 fatores e H02 com digests de metadados/campos anteriores preservados; updated_at staff avançou via trigger no backfill; 0 autorizações e estados tenant; RLS e ACLs críticas presentes. Não repetir a migration; validar por read-back. Sem PROD.
+
+---
+
 ## M05.01 — Hardening LGPD integrado e publicado no Supabase DEV (27/11/2026)
 
 | Migration Git | Versão remota DEV | Estado |

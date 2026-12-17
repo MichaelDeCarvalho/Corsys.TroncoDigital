@@ -1,3 +1,12 @@
+## Checkpoint DEV — ADR-0058 implantada (17/12/2026)
+
+- PR #97 e correção exclusivamente de sincronização de teste #98 integrados; HEAD funcional `7c32c8be0a723fb853c7b4e3fcd1f3c735a8430c`. CI PR #98 50052390765 e main 50052950310: 4/4 PASS, 784/784 testes, 100 arquivos. Backup/restore PG17 descartável 49968802652 PASS; backup/restore do DEV hospedado não comprovado.
+- Supabase DEV `szqkdekwhzxsoxorgvaz`: após duas interrupções de conexão reconciliadas sem DDL parcial, migration Git `20261216120000_v35_m05_mfa_enrollment_governance.sql` (blob `4f57f92080e85a9327741b5b26ea817751a3b098`) aplicada e registrada remotamente como `20261217153533`. 2 MASTER ativos/enrolled com AAL2 vinculado, 8 usuários, 3 fatores com digest de metadados inalterado. Backfill de staff avançou updated_at via trigger esperado; H02 manteve todos os campos preexistentes (digest idêntico), status approved_awaiting_owner_mfa, finalidade legacy_unclassified, elegibilidade false/unclassified_historical_record. 0 autorizações e estados tenant; RLS e grants críticos conferidos.
+- Edge `mfa-recovery-reset` ACTIVE v1, verify_jwt=true; bundle sha256 `d9d79de11a99cf60b03d82b919e8383aec45321c71a68522612027fcc3878fe3`; três fontes relidas idênticas à main. Edge existentes preservadas. Cloudflare DEV build `9b3cbcc2-1699-4510-ab2a-df1f294e60fb` SUCCESS, Version `23f637df-8cba-454f-a1d4-efcf80e0b96c`; tela de login pública aberta. Tráfego por versão, CORS runtime e HTTP/JWT autenticado ainda não comprovados.
+- Próximo gate: homologação Auth real em DEV com fixture segregada e sessões distintas; checar login normal MASTER/AAL2 e papéis tenant, autorização/TTL/replay e negativa de acesso direto, verificar política de origem, reset/reconciliação exclusivamente de fixture autorizada, sem tocar fatores existentes/H01/H02. H01/H02 anteriores preservados; não repetir aprovados. Antes do Beta, triar 6 npm advisories (1 crítico, 4 altos, 1 moderado), RPO/RTO hospedado e riscos remanescentes. Sem PROD, sem alterações em credenciais existentes. Evidência: [PR #98](https://github.com/MichaelDeCarvalho/Corsys.TroncoDigital/pull/98#issuecomment-7811238670).
+
+---
+
 ## Checkpoint Chat — CI pós-merge ADR-0058 (17/12/2026)
 
 - PR #97 integrado em `59cff9ae1182e69a4a33fb0b11d2e7c50e903565` (árvore idêntica ao candidato). CI PR 49968802980: 784/784, 4/4 gates; backup/restore 49968802652 PASS. CI push 49969562874: static/onboarding/M05 PASS; frontend FAIL, 783/784 (job 154024182722, MFA-06 em MasterOperations.test.tsx, formulário inicial ausente após clique prematuro).
