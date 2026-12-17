@@ -1,3 +1,12 @@
+## Checkpoint Chat — CI pós-merge ADR-0058 (17/12/2026)
+
+- PR #97 integrado em `59cff9ae1182e69a4a33fb0b11d2e7c50e903565` (árvore idêntica ao candidato). CI PR 49968802980: 784/784, 4/4 gates; backup/restore 49968802652 PASS. CI push 49969562874: static/onboarding/M05 PASS; frontend FAIL, 783/784 (job 154024182722, MFA-06 em MasterOperations.test.tsx, formulário inicial ausente após clique prematuro).
+- Correção isolada na branch `fix/v35-mfa-team-test-sync`: teste espera feedback, recarga da lista e ação habilitada após cada mutação; preserva asserções RPC e código funcional, sem alterar migration, Auth, RLS, Edge Function ou regras MFA. Hipótese de corrida assíncrona pendente de validação no novo CI.
+- Aviso de supply chain observado nos logs npm: 6 vulnerabilidades (1 moderada, 4 altas, 1 crítica), ainda sem classificação de alcance/runtime; registrar triagem antes de Go-live, sem atualização automática de dependências nesta correção.
+- Próximo: CI do PR de correção → merge somente com gates PASS → CI main → implantação coordenada exclusivamente DEV (preflight de catálogo/fatores/rollback, migration, Edge Function, frontend) → homologação real Auth/JWT em fixture isolada. Sem aplicação DEV, reset de fator existente ou PROD nesta rodada.
+
+---
+
 ## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
 
 - HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.
