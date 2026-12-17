@@ -132,4 +132,114 @@ describe('MasterOperations (view-master-operacao)', () => {
     expect(screen.getByTestId('master-privacy-ops-panel')).toBeInTheDocument()
     expect(screen.getByText(/Privacidade, Backups, Recuperação e Incidentes/i)).toBeInTheDocument()
   })
+
+  it('provisions operator and manages initial_provisioning MFA authorization in Equipe e Segurança tab (MFA-06)', async () => {
+    const NEW_OP_ID = '33333333-3333-4333-8333-333333333333'
+    const ENROLLED_OP_ID = '44444444-4444-4444-8444-444444444444'
+    const ACTIVE_AUTH_ID = '55555555-5555-4555-8555-555555555555'
+    const CALLER_ID = '66666666-6666-4666-8666-666666666666'
+
+    const rpc = vi.fn(async (fn: string) => {
+      if (fn === 'list_platform_staff_mfa_governance') {
+        return {
+          data: [
+            {
+              user_id: NEW_OP_ID,
+              role: 'SUPPORT',
+              active: true,
+              mfa_enrollment_status: 'pending_initial_enrollment',
+              mfa_enrolled_at: null,
+              mfa_recovery_request_id: null,
+              has_bound_verified_factor: false,
+              active_authorization: null,
+              created_at: '2026-12-16T12:00:00Z',
+            },
+            {
+              user_id: ENROLLED_OP_ID,
+              role: 'MASTER',
+              active: true,
+              mfa_enrollment_status: 'recovery_pending_reenroll',
+              mfa_enrolled_at: null,
+              mfa_recovery_request_id: null,
+              has_bound_verified_factor: false,
+              active_authorization: {
+                id: ACTIVE_AUTH_ID,
+                flow_kind: 'authorized_recovery',
+                expires_at: '2099-01-01T12:00:00Z',
+                old_factors_reset_status: 'not_needed',
+              },
+              created_at: '2026-12-15T12:00:00Z',
+            },
+          ],
+          error: null,
+        }
+      }
+      return { data: { ok: true }, error: null }
+    })
+
+    const teamClient = {
+      ...mockClient,
+      rpc,
+      auth: { getUser: vi.fn(async () => ({ data: { user: { id: CALLER_ID } }, error: null })) },
+    }
+
+    render(<MasterOperations client={teamClient} />)
+    fireEvent.click(screen.getByRole('tab', { name: /Equipe e Segurança/i }))
+
+    expect(await screen.findByText(NEW_OP_ID)).toBeInTheDocument()
+
+    // Provision a new operator
+    fireEvent.change(screen.getByLabelText('UUID do usuário (Auth)'), { target: { value: NEW_OP_ID } })
+    fireEvent.change(screen.getByLabelText('Justificativa sanitizada'), { target: { value: 'Admissão de operador suporte' } })
+    fireEvent.click(screen.getByRole('button', { name: /Provisionar operador/i }))
+
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'provision_platform_staff_idempotent',
+        expect.objectContaining({
+          p_target_user_id: NEW_OP_ID,
+          p_role: 'SUPPORT',
+          p_notes: 'Admissão de operador suporte',
+        }),
+      )
+    })
+
+    // Authorize initial_provisioning MFA
+    fireEvent.click(screen.getByRole('button', { name: 'Autorizar cadastramento inicial MFA' }))
+    expect(screen.getByTestId('mfa-initial-authorize-form')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Justificativa sanitizada do provisionamento inicial'), {
+      target: { value: 'Primeiro acesso operacional autorizado' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar autorização inicial' }))
+
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'authorize_mfa_enrollment_idempotent',
+        expect.objectContaining({
+          p_target_user_id: NEW_OP_ID,
+          p_flow_kind: 'initial_provisioning',
+          p_recovery_request_id: null,
+          p_notes: 'Primeiro acesso operacional autorizado',
+        }),
+      )
+    })
+
+    // Revoke active authorization
+    fireEvent.click(screen.getByRole('button', { name: 'Revogar autorização MFA' }))
+    expect(screen.getByTestId('mfa-revoke-auth-form')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Motivo sanitizado da revogação'), {
+      target: { value: 'Cancelamento preventivo da janela MFA' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar revogação' }))
+
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith(
+        'revoke_mfa_enrollment_authorization_idempotent',
+        expect.objectContaining({
+          p_authorization_id: ACTIVE_AUTH_ID,
+          p_reason: 'Cancelamento preventivo da janela MFA',
+        }),
+      )
+    })
+  })
 })

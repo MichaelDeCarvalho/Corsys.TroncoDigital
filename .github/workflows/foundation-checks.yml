@@ -56,6 +56,8 @@ jobs:
           node-version: '24'
       - name: Onboarding handler
         run: node --test supabase/functions/onboarding-invite/dispatch.node-check.mjs
+      - name: MFA recovery factor reset Edge Function handler
+        run: node --test supabase/functions/mfa-recovery-reset/handler.node-check.mjs
       - name: Onboarding PostgreSQL rollback and concurrency
         run: python3 scripts/check_onboarding_invite_pg.py
 

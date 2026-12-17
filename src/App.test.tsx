@@ -33,7 +33,25 @@ function mockClient(options: { user?: User | null; orgs?: typeof orgA[]; respond
     }
     return chain
   })
-  const rpc = vi.fn().mockResolvedValue({ data: 'ticket-id', error: null })
+  const rpc = vi.fn((fn?: string): Promise<Result> => {
+    if (fn === 'read_my_mfa_enrollment_status') {
+      return Promise.resolve({
+        data: {
+          is_platform_staff: false,
+          mfa_required: false,
+          staff_mfa_status: 'not_applicable',
+          enrollment_authorized: false,
+          authorization_expired: false,
+          authorization_id: null,
+          authorization_flow: null,
+          authorization_expires_at: null,
+          recovery_request_id: null,
+        },
+        error: null,
+      })
+    }
+    return Promise.resolve({ data: 'ticket-id', error: null })
+  })
   return { client: { auth, from, rpc } as unknown as SupabaseClient, auth, from, rpc, emit: (event: string, session: unknown = null) => act(() => listener(event, session)) }
 }
 

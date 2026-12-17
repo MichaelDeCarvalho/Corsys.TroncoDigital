@@ -390,3 +390,21 @@ p { line-height: 1.6; }
 .master-config-item-copy h4 { margin: 0 0 4px; color: var(--text); font-size: .95rem; font-weight: 600; overflow-wrap: anywhere; }
 .master-config-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 
+.mfa-panel { width: min(100%, 520px); max-width: 100%; display: grid; gap: 14px; }
+.mfa-panel h1 { margin-bottom: 4px; }
+.mfa-panel .message { margin: 4px 0; }
+.mfa-qr-frame { display: grid; place-items: center; padding: 16px; border-radius: 14px; background: #ffffff; width: fit-content; max-width: 100%; margin: 4px auto; border: 1px solid var(--border); }
+.mfa-qr-frame img { display: block; width: min(208px, 100%); height: auto; }
+.mfa-secret-box { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-soft); min-width: 0; }
+.mfa-secret-box code { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .96rem; letter-spacing: .08em; color: var(--gold); padding: 10px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); user-select: all; overflow-wrap: anywhere; }
+.mfa-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.mfa-actions button { flex: 1 1 180px; }
+.mfa-help { border: 1px solid var(--border-soft); border-radius: 10px; padding: 12px 14px; background: var(--surface); }
+.mfa-help summary { cursor: pointer; color: var(--gold); font-size: .88rem; font-weight: 600; }
+.mfa-help p { margin: 10px 0 0; font-size: .86rem; color: var(--muted); }
+.mfa-footer { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 4px; display: flex; justify-content: flex-end; }
+@media (max-width: 520px) {
+  .session-screen { padding: 16px 12px; }
+  .mfa-panel { padding: 20px 16px; }
+  .mfa-actions button, .mfa-footer button { width: 100%; }
+}

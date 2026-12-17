@@ -1,3 +1,16 @@
+## M05 — Cadastramento Inicial e Recadastramento Autorizado de MFA `SEC-V35-MFA-ENROLL-001` / `R2` preparado em patch (`ADR-0058`, 16/12/2026)
+
+- **Base comprovada (GATE ZERO PASS):** `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622` (`main`). Fatores `MASTER` existentes no DEV e registro QA `eb360b7e-13ea-4c2b-b6c0-53342723d65e` intactos; sem Sync/Push, deploy, apply DEV ou acesso PROD.
+- **Pacote incremental consolidado (`MFA-01` a `MFA-08` + `R1-01` a `R1-05`):** `sec-v35-mfa-enroll-001.patch` (e `sec-v35-mfa-enroll-001.zip`) contendo:
+  - `supabase/migrations/20261216120000_v35_m05_mfa_enrollment_governance.sql` (CTE SQL válida `R1-01`, snapshot imutável `expected_old_factor_ids` `R1-02`, `claim_id`/lease 2 min + `verify_mfa_recovery_factor_reset_claim` + `reconcile_mfa_recovery_factor_reset_idempotent` `R1-03`, contenção global da identidade + bloqueio `multi_org_identity_blocked` + papel canônico `ADMIN` `R1-04`, `operational_purpose` default `'legacy_unclassified'` imutável `R1-05`);
+  - `supabase/functions/mfa-recovery-reset/` (`cors.mjs`, `handler.mjs`, `index.ts`, `handler.node-check.mjs`) e `.github/workflows/foundation-checks.yml`;
+  - `src/lib/mfa-enrollment.ts`, `src/lib/mfa-enrollment.test.ts`, `src/lib/master-operations-m05.ts`, `src/auth/MfaGate.tsx`, `src/auth/MfaGate.test.tsx`, `src/styles.css`, `src/components/MasterPrivacyOpsPanel.tsx`, `src/components/MasterPrivacyOpsPanel.test.tsx`, `src/components/MasterOperations.tsx`, `src/components/MasterOperations.test.tsx`, `src/App.test.tsx`;
+  - `scripts/check_privacy_recovery_pg.py` (`--self-test-extract` com guarda contra `FROM LATERAL` + cenários `T16–T22` cobrindo `MFA-01`..`MFA-08`, `R1-01`..`R1-05` e concorrência real em 2 conexões `psql`);
+  - `docs/adr/0058-mfa-enrollment-and-authorized-recovery-governance.md` e atualização sincronizada de `PROJECT_CONTEXT.md`, `CURRENT_ARCHITECTURE.md`, `SECURITY_REGISTER.md`, `SESSION_HANDOFF.md` e `docs/V35_SESSION_CURSOR.md`.
+- **Evidências:** `VERIFICADO` localmente: `node --test` Edge Functions (`13/13`, sendo `9/9` em `mfa-recovery-reset`), `check_privacy_recovery_pg.py --self-test-extract`, `check_v35_preservation.py`, Vitest completo (`100` arquivos / `784` testes), `typecheck`, lint, `vite build` e `git apply --check` sobre `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622`. `NÃO AVALIADO` localmente (aguarda Chat/PR e CI): `check_sql.py` (`pglast`), execução live `postgres:17` (`m05_privacy_recovery`, `T01–T22` — com nota explícita de que expiração de `auth.sessions` em PG17 não prova revogação real no Supabase Auth), aplicação exclusiva em DEV, deploy de `mfa-recovery-reset` e homologação Auth/JWT real.
+
+---
+
 ## M05 — Correção Residual `SEC-V35-B4-001` preparada em patch (`ADR-0057`, 15/12/2026)
 
 - **Base comprovada (GATE ZERO PASS):** `e1f587d948a71c7c254bd1441bf35b8115c219fc` (`main`; 688/688 arquivos rastreados SHA-256 idênticos). Exclusão anterior de `lote-1a.patch` diagnosticada como efeito do padrão `/*.patch` em `.gitignore` no Sync do AI Studio (sem restauração nem remoção adicional no patch). Sem Sync/Push, deploy, apply DEV ou acesso PROD.

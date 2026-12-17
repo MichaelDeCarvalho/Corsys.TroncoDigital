@@ -80,6 +80,17 @@ export interface AccessRecoveryRequestRow {
   secondary_auth_aal?: string | null
   dual_approval_verified?: boolean
   legacy_unverified_approval?: boolean
+  operational_purpose?: 'legacy_unclassified' | 'production_recovery' | 'qa_homologation_fixture'
+  mfa_reenroll_eligible?: boolean
+  mfa_reenroll_ineligible_reason?: string | null
+  mfa_approval_expires_at?: string | null
+  mfa_authorization_id?: string | null
+  mfa_authorization_status?: 'authorized' | 'completed' | 'revoked' | 'expired' | null
+  mfa_authorization_expires_at?: string | null
+  old_factors_reset_status?: 'not_needed' | 'pending_admin_reset' | 'in_progress' | 'completed' | 'failed_retryable' | null
+  old_factors_reset_claimed_at?: string | null
+  old_factors_reset_last_outcome?: string | null
+  sessions_revocation_verified?: boolean | null
   requires_owner_mfa_reenroll: boolean
   notes: string
   created_at: string

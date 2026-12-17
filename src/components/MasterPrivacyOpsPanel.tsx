@@ -17,6 +17,12 @@ import {
   type OperationalIncidentRow,
   type OperationalSecurityOverview,
 } from '../lib/master-operations-m05'
+import {
+  authorizeMfaEnrollment,
+  describeRecoveryIneligibleReason,
+  executeMfaRecoveryFactorReset,
+  reconcileMfaRecoveryFactorReset,
+} from '../lib/mfa-enrollment'
 
 export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
   const [loading, setLoading] = useState(false)
@@ -55,6 +61,11 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
   const [rev2Ev2Type, setRev2Ev2Type] = useState('identity_document_check')
   const [rev2Ev2Ref, setRev2Ev2Ref] = useState('')
   const [rev2Notes, setRev2Notes] = useState('')
+
+  // SEC-V35-MFA-ENROLL-001 authorized recovery MFA enrollment release
+  const [mfaAuthRecoveryId, setMfaAuthRecoveryId] = useState<string | null>(null)
+  const [mfaAuthHours, setMfaAuthHours] = useState('24')
+  const [mfaAuthNotes, setMfaAuthNotes] = useState('')
 
   // D05 revocation form
   const [revOrgId, setRevOrgId] = useState('')
@@ -194,6 +205,92 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
       await loadAll()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao registrar 2ª decisão de recuperação.')
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function handleAuthorizeRecoveryMfa(event: FormEvent) {
+    event.preventDefault()
+    if (busyAction || !mfaAuthRecoveryId) return
+    const target = recoveries.find(item => item.id === mfaAuthRecoveryId)
+    if (
+      !target
+      || target.status !== 'approved_awaiting_owner_mfa'
+      || !target.dual_approval_verified
+      || target.mfa_reenroll_eligible !== true
+    ) {
+      setError('A liberação de recadastramento MFA exige recuperação elegível com dupla aprovação AAL2 válida no servidor.')
+      return
+    }
+    setBusyAction('mfa-auth')
+    setError('')
+    setFeedback('')
+    try {
+      await authorizeMfaEnrollment(client, {
+        targetUserId: target.target_user_id,
+        flowKind: 'authorized_recovery',
+        recoveryRequestId: target.id,
+        expiresHours: Number(mfaAuthHours) || 24,
+        notes: mfaAuthNotes,
+      })
+      setMfaAuthRecoveryId(null)
+      setMfaAuthNotes('')
+      setFeedback('Autorização temporária de recadastramento MFA emitida e vinculada à identidade recuperada.')
+      await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao autorizar recadastramento MFA.')
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function handleExecuteFactorReset(authorizationId: string) {
+    if (busyAction) return
+    setBusyAction(`mfa-reset-${authorizationId}`)
+    setError('')
+    setFeedback('')
+    try {
+      const result = await executeMfaRecoveryFactorReset(client, { authorizationId })
+      setFeedback(
+        `Remoção administrativa concluída (${result.deleted_factor_count} fator(es) removido(s); sessões AAL2 revogadas verificadas). O titular já pode cadastrar o novo autenticador.`,
+      )
+      await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao remover fatores antigos via Auth Admin.')
+    } finally {
+      setBusyAction('')
+    }
+  }
+
+  async function handleReconcileFactorReset(authorizationId: string) {
+    if (busyAction) return
+    setBusyAction(`mfa-reconcile-${authorizationId}`)
+    setError('')
+    setFeedback('')
+    try {
+      const result = await reconcileMfaRecoveryFactorReset(client, {
+        authorizationId,
+        notes: 'Reconciliação operacional de estado de reset MFA via painel MASTER AAL2',
+      })
+      if (result.outcome === 'reconciled_completed') {
+        setFeedback(
+          'Reconciliação concluída: fatores antigos ausentes e zero sessões AAL2 ativas verificadas. O titular já pode cadastrar o novo autenticador.',
+        )
+      } else if (result.outcome === 'reconciled_awaiting_session_expiry') {
+        setFeedback(
+          `Reconciliação registrada: fatores antigos removidos, mas ainda restam ${result.remaining_active_aal2_sessions} sessão(ões) AAL2 ativa(s). Aguarde expiração ou encerramento da sessão antes de nova reconciliação.`,
+        )
+      } else if (result.outcome === 'expired') {
+        setFeedback('Reconciliação concluída: autorização expirada encerrada com segurança.')
+      } else {
+        setFeedback(
+          `Reconciliação concluída: estado liberado para nova tentativa (${result.remaining_verified_old_factors} fator(es) antigo(s) verificado(s) ainda presente(s)).`,
+        )
+      }
+      await loadAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao reconciliar estado da remoção administrativa de fatores MFA.')
     } finally {
       setBusyAction('')
     }
@@ -573,6 +670,29 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
               const isLegacyUnverified =
                 Boolean(r.legacy_unverified_approval)
                 || (r.status === 'approved_awaiting_owner_mfa' && r.dual_approval_verified === false)
+              const canAuthorizeMfa =
+                r.status === 'approved_awaiting_owner_mfa'
+                && r.dual_approval_verified === true
+                && !isLegacyUnverified
+                && r.mfa_reenroll_eligible === true
+              const needsAdminFactorReset = Boolean(
+                r.mfa_authorization_id
+                && r.mfa_authorization_status === 'authorized'
+                && (r.old_factors_reset_status === 'pending_admin_reset'
+                    || r.old_factors_reset_status === 'failed_retryable'),
+              )
+              const canReconcileFactorReset = Boolean(
+                r.mfa_authorization_id
+                && r.mfa_authorization_status === 'authorized'
+                && (r.old_factors_reset_status === 'in_progress'
+                    || r.old_factors_reset_status === 'failed_retryable'),
+              )
+              const isResetInProgress = Boolean(
+                r.mfa_authorization_id
+                && r.mfa_authorization_status === 'authorized'
+                && r.old_factors_reset_status === 'in_progress',
+              )
+              const isSelfTarget = Boolean(currentUserId && currentUserId === r.target_user_id)
               return (
                 <div key={r.id} className="p-2.5 rounded border border-slate-200 bg-white space-y-1">
                   <div className="flex justify-between items-center flex-wrap gap-2">
@@ -587,28 +707,136 @@ export function MasterPrivacyOpsPanel({ client }: { client: SupabaseClient }) {
                       Evidência 1: {r.evidence_primary_type} ({r.evidence_primary_ref})
                       {r.evidence_secondary_ref ? ` · Evidência 2: ${r.evidence_secondary_type ?? ''} (${r.evidence_secondary_ref})` : ''}
                     </span>
-                    {r.status === 'pending_dual_evidence' && (
-                      <button
-                        type="button"
-                        className="secondary px-2 py-1 text-xs"
-                        disabled={busyAction !== ''}
-                        onClick={() => {
-                          setSelectedRecoveryId(r.id)
-                          setRev2Decision('approved_awaiting_owner_mfa')
-                          setRev2Ev2Ref('')
-                          setRev2Notes('')
-                          setError('')
-                        }}
-                      >
-                        Revisar como 2º MASTER AAL2
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {r.status === 'pending_dual_evidence' && (
+                        <button
+                          type="button"
+                          className="secondary px-2 py-1 text-xs"
+                          disabled={busyAction !== ''}
+                          onClick={() => {
+                            setSelectedRecoveryId(r.id)
+                            setRev2Decision('approved_awaiting_owner_mfa')
+                            setRev2Ev2Ref('')
+                            setRev2Notes('')
+                            setError('')
+                          }}
+                        >
+                          Revisar como 2º MASTER AAL2
+                        </button>
+                      )}
+                      {canAuthorizeMfa && (
+                        <button
+                          type="button"
+                          className="secondary px-2 py-1 text-xs"
+                          disabled={busyAction !== '' || isSelfTarget}
+                          onClick={() => {
+                            setMfaAuthRecoveryId(r.id)
+                            setMfaAuthHours('24')
+                            setMfaAuthNotes('')
+                            setError('')
+                          }}
+                        >
+                          Liberar recadastramento MFA
+                        </button>
+                      )}
+                      {needsAdminFactorReset && r.mfa_authorization_id && (
+                        <button
+                          type="button"
+                          className="primary px-2 py-1 text-xs"
+                          disabled={busyAction !== '' || isSelfTarget}
+                          onClick={() => { void handleExecuteFactorReset(r.mfa_authorization_id!) }}
+                        >
+                          {busyAction === `mfa-reset-${r.mfa_authorization_id}`
+                            ? 'Removendo fator antigo…'
+                            : 'Remover fator antigo (Auth Admin)'}
+                        </button>
+                      )}
+                      {canReconcileFactorReset && r.mfa_authorization_id && (
+                        <button
+                          type="button"
+                          className="secondary px-2 py-1 text-xs"
+                          disabled={busyAction !== '' || isSelfTarget}
+                          onClick={() => { void handleReconcileFactorReset(r.mfa_authorization_id!) }}
+                        >
+                          {busyAction === `mfa-reconcile-${r.mfa_authorization_id}`
+                            ? 'Reconciliando…'
+                            : 'Reconciliar reset MFA'}
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {mfaAuthRecoveryId === r.id && (
+                    <form
+                      onSubmit={handleAuthorizeRecoveryMfa}
+                      className="mt-2 p-2.5 rounded border border-emerald-200 bg-emerald-50/40 grid grid-cols-1 md:grid-cols-4 gap-2 text-xs"
+                      data-testid="mfa-recovery-authorize-form"
+                    >
+                      <div>
+                        <label htmlFor="m05-mfa-ttl">Prazo (horas, 1-168)</label>
+                        <input
+                          id="m05-mfa-ttl"
+                          type="number"
+                          min={1}
+                          max={168}
+                          value={mfaAuthHours}
+                          onChange={e => setMfaAuthHours(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="md:col-span-2">
+                        <label htmlFor="m05-mfa-notes">Justificativa sanitizada da liberação MFA</label>
+                        <input
+                          id="m05-mfa-notes"
+                          value={mfaAuthNotes}
+                          onChange={e => setMfaAuthNotes(e.target.value)}
+                          placeholder="Mín. 5 caracteres (sem segredos/CPF)"
+                          required
+                        />
+                      </div>
+                      <div className="flex items-end gap-2">
+                        <button type="submit" className="primary px-2 py-1 text-xs" disabled={busyAction !== ''}>
+                          Confirmar liberação
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary px-2 py-1 text-xs"
+                          onClick={() => setMfaAuthRecoveryId(null)}
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                  {needsAdminFactorReset && (
+                    <div className="p-1.5 rounded border border-blue-200 bg-blue-50 text-blue-900">
+                      Fator antigo verificado ainda ativo — conclua a remoção administrativa via Auth Admin antes que o titular cadastre o novo autenticador.
+                    </div>
+                  )}
+                  {isResetInProgress && (
+                    <div className="p-1.5 rounded border border-amber-200 bg-amber-50 text-amber-900">
+                      Remoção administrativa em andamento (in_progress). Caso a execução tenha sido interrompida após a expiração do lease (2 min), utilize “Reconciliar reset MFA” para inspecionar fatores/sessões com segurança.
+                    </div>
+                  )}
+                  {r.mfa_authorization_status === 'authorized' && r.old_factors_reset_status === 'completed' && (
+                    <div className="p-1.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-900">
+                      Fatores antigos removidos e ausência de sessões AAL2 ativas verificada — titular liberado para cadastrar novo autenticador.
+                    </div>
+                  )}
                   {isLegacyUnverified && (
                     <div className="p-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900">
                       Registro legado sem dupla aprovação AAL2 comprovada (não autorizado automaticamente).
                     </div>
                   )}
+                  {!isLegacyUnverified
+                    && !needsAdminFactorReset
+                    && !isResetInProgress
+                    && r.status === 'approved_awaiting_owner_mfa'
+                    && r.mfa_reenroll_eligible === false
+                    && r.mfa_reenroll_ineligible_reason && (
+                      <div className="p-1.5 rounded border border-amber-200 bg-amber-50/70 text-amber-900">
+                        {describeRecoveryIneligibleReason(r.mfa_reenroll_ineligible_reason)}
+                      </div>
+                    )}
                 </div>
               )
             })}
