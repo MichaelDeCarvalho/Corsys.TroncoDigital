@@ -258,7 +258,8 @@ describe('MasterOperations (view-master-operacao)', () => {
     expect(await screen.findByText(/Autorização de cadastramento MFA revogada com auditoria/)).toBeInTheDocument()
     await waitFor(() => {
       expect(rpc.mock.calls.filter(([fn]) => fn === 'list_platform_staff_mfa_governance')).toHaveLength(4)
-      expect(screen.getByRole('button', { name: 'Revogar autorização MFA' })).toBeEnabled()
+      expect(screen.queryByText('Consultando equipe operacional…')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('mfa-revoke-auth-form')).not.toBeInTheDocument()
     })
   })
 })
