@@ -1,3 +1,9 @@
+## Cursor vigente — ADR-0058 implantada DEV (17/12/2026)
+
+HEAD funcional `7c32c8be0a723fb853c7b4e3fcd1f3c735a8430c`; CI 50052950310 4/4 e 784/784. DEV migration `20261217153533`, Edge mfa-recovery-reset ACTIVE v1 JWT=true, Cloudflare build SUCCESS `23f637df-8cba-454f-a1d4-efcf80e0b96c`; login público aberto. Dois MASTER enrolled com AAL2 vinculados; H02 histórico preservado e não elegível. Próximo: aceite Auth/HTTP real de ADR-0058 em DEV com fixture separada, sem repetir H01/H02 e sem tocar MFA dos MASTER atuais; verificar CORS e versão/tráfego, triar advisories npm antes Beta. Não aplicar migration novamente nem publicar PROD. Evidências em SESSION_HANDOFF.md e PR #98.
+
+---
+
 ## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
 
 - HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.

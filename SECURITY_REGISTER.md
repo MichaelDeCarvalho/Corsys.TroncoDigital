@@ -1,3 +1,9 @@
+## SEC-V35-MFA-ENROLL-001 — implantação DEV confirmada, aceite em aberto (17/12/2026)
+
+Migration `20261217153533`, Edge `mfa-recovery-reset` ACTIVE v1 verify_jwt=true, 784/784 testes CI main 50052950310. ACLs críticas e RLS das novas tabelas confirmadas; dois MASTER existentes enrolled/AAL2 vinculados, nenhum fator removido, H02 integralmente preservado nos campos anteriores e inelegível como legacy_unclassified. Nenhuma nova autorização/estado tenant. A alteração esperada de updated_at ocorreu no backfill de staff. Riscos abertos: homologação Auth/JWT real (fixture segregada), CORS runtime, corrida entre revalidação e Auth Admin, sessões antigas até expiração/reconciliação, RPO/RTO real e confirmação de tráfego Cloudflare. CI npm reportou 6 avisos (1 crítico, 4 altos, 1 moderado); alcance não avaliado; triar antes do Beta/PROD, sem atualização cega de dependências. Não declarar scanner limpo ou homologação de segurança completa. Ver ADR-0058 e SESSION_HANDOFF.md.
+
+---
+
 ## M05 — Governança de Cadastramento e Recadastramento MFA `SEC-V35-MFA-ENROLL-001` / `R2` (`ADR-0058`, 16/12/2026)
 
 - **Base Git oficial:** `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622` (`main`). Patch incremental consolidado: `sec-v35-mfa-enroll-001.patch`.

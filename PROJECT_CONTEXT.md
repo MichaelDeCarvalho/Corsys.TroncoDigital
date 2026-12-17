@@ -1,3 +1,9 @@
+## Estado vigente — ADR-0058 no DEV (17/12/2026)
+
+Implementação SEC-V35-MFA-ENROLL-001 integrada em main funcional `7c32c8be`. CI 50052950310 4/4, 784/784 testes. Migration DEV `20261217153533` e Edge MFA ACTIVE v1 com JWT obrigatório. Cloudflare Workers Builds DEV SUCCESS, login público acessível. Os dois MASTER existentes seguem enrolled com sessões AAL2 vinculadas, H02 histórico permanece inelegível, nenhum fator ou usuário existente removido. Homologação Auth/HTTP real, CORS, tráfego exato e triagem npm (1 crítico, 4 altos, 1 moderado) pendentes; não declarar M05 encerrada nem autorizar Beta/PROD. Ver SESSION_HANDOFF.md e reconciliação DEV.
+
+---
+
 ## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
 
 - HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.

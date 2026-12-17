@@ -1,3 +1,9 @@
+## ADR-0058 — Estado de implantação DEV (17/12/2026)
+
+Migration remota `20261217153533` (Git `20261216120000`) em Supabase DEV `szqkdekwhzxsoxorgvaz` instala governança MFA aditiva, vínculo determinístico sessão/fator, autorizações únicas, RLS e funções intermediárias de reset limitadas ao service_role. Duas novas tabelas RLS ativas, sem escrita direta authenticated. Edge `mfa-recovery-reset` ACTIVE v1, verify_jwt=true, fontes relidas idênticas ao HEAD funcional `7c32c8be`; fallback de origem para ONBOARDING_APP_ORIGIN previsto no código, runtime ainda por verificar. Cloudflare build DEV SUCCESS Version `23f637df-8cba-454f-a1d4-efcf80e0b96c`; página pública acessível. Não confundir metadados reais/ACL ou teste SQL descartável com homologação operativa de Auth/JWT real. Limites ADR-0058 de expiração/reconciliação de sessões permanecem. Sem PROD.
+
+---
+
 ## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
 
 - HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.
