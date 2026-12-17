@@ -204,6 +204,14 @@ describe('MasterOperations (view-master-operacao)', () => {
       )
     })
 
+    // The RPC invocation alone does not mean the mutation and team reload finished.
+    // Wait for the success feedback and the refreshed, enabled action before clicking.
+    expect(await screen.findByText(/Operador provisionado em estado seguro/)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(rpc.mock.calls.filter(([fn]) => fn === 'list_platform_staff_mfa_governance')).toHaveLength(2)
+      expect(screen.getByRole('button', { name: 'Autorizar cadastramento inicial MFA' })).toBeEnabled()
+    })
+
     // Authorize initial_provisioning MFA
     fireEvent.click(screen.getByRole('button', { name: 'Autorizar cadastramento inicial MFA' }))
     expect(screen.getByTestId('mfa-initial-authorize-form')).toBeInTheDocument()
@@ -224,6 +232,12 @@ describe('MasterOperations (view-master-operacao)', () => {
       )
     })
 
+    expect(await screen.findByText(/Autorização temporária de cadastramento inicial de MFA emitida/)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(rpc.mock.calls.filter(([fn]) => fn === 'list_platform_staff_mfa_governance')).toHaveLength(3)
+      expect(screen.getByRole('button', { name: 'Revogar autorização MFA' })).toBeEnabled()
+    })
+
     // Revoke active authorization
     fireEvent.click(screen.getByRole('button', { name: 'Revogar autorização MFA' }))
     expect(screen.getByTestId('mfa-revoke-auth-form')).toBeInTheDocument()
@@ -240,6 +254,11 @@ describe('MasterOperations (view-master-operacao)', () => {
           p_reason: 'Cancelamento preventivo da janela MFA',
         }),
       )
+    })
+    expect(await screen.findByText(/Autorização de cadastramento MFA revogada com auditoria/)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(rpc.mock.calls.filter(([fn]) => fn === 'list_platform_staff_mfa_governance')).toHaveLength(4)
+      expect(screen.getByRole('button', { name: 'Revogar autorização MFA' })).toBeEnabled()
     })
   })
 })
