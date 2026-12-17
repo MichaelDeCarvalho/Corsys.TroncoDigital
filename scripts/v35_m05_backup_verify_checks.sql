@@ -346,8 +346,17 @@ BEGIN
     RAISE EXCEPTION 'SECURITY BREACH: Master AAL1 was able to read % events without MFA!', v_count;
   END IF;
 
-  -- 2. Teste de Master com AAL2 (com MFA)
+  -- 2. AAL2 sem sessão vinculada ao fator autorizado deve continuar negado.
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_master, 'role', 'authenticated', 'aal', 'aal2')::text, true);
+  SELECT count(*) INTO v_count FROM public.saas_support_ticket_events;
+  IF v_count <> 0 THEN
+    RAISE EXCEPTION 'SECURITY BREACH: Master AAL2 without bound session read % events!', v_count;
+  END IF;
+
+  -- AAL2 com sessão sintética válida vinculada ao fator reconciliado pela ADR-0058.
+  PERFORM set_config('request.jwt.claims', jsonb_build_object(
+    'sub', v_master, 'role', 'authenticated', 'aal', 'aal2',
+    'session_id', '00000000-0000-4000-8000-000000007099')::text, true);
 
   SELECT count(*) INTO v_count FROM public.saas_support_ticket_events;
   IF v_count <> 5 THEN

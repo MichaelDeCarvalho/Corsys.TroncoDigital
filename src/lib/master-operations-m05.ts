@@ -80,6 +80,17 @@ export interface AccessRecoveryRequestRow {
   secondary_auth_aal?: string | null
   dual_approval_verified?: boolean
   legacy_unverified_approval?: boolean
+  operational_purpose?: 'legacy_unclassified' | 'production_recovery' | 'qa_homologation_fixture' | 'security_revocation'
+  mfa_reenroll_eligible?: boolean
+  mfa_reenroll_ineligible_reason?: string | null
+  mfa_approval_expires_at?: string | null
+  mfa_authorization_id?: string | null
+  mfa_authorization_status?: 'authorized' | 'completed' | 'revoked' | 'expired' | null
+  mfa_authorization_expires_at?: string | null
+  old_factors_reset_status?: 'not_needed' | 'pending_admin_reset' | 'in_progress' | 'completed' | 'failed_retryable' | null
+  old_factors_reset_claimed_at?: string | null
+  old_factors_reset_last_outcome?: string | null
+  sessions_revocation_verified?: boolean | null
   requires_owner_mfa_reenroll: boolean
   notes: string
   created_at: string
@@ -175,6 +186,7 @@ export async function registerPrivilegedRecoveryDecision(
     targetUserId: string
     accountTier: AccessRecoveryRequestRow['account_tier']
     recoveryKind: AccessRecoveryRequestRow['recovery_kind']
+    operationalPurpose: 'production_recovery' | 'qa_homologation_fixture'
     decision: 'pending_dual_evidence' | 'rejected'
     evidencePrimaryType: string
     evidencePrimaryRef: string
@@ -190,7 +202,12 @@ export async function registerPrivilegedRecoveryDecision(
   const cleanNotes = assertNoSecretOrPii(params.notes, 'Justificativa')
   const cleanRef1 = assertNoSecretOrPii(params.evidencePrimaryRef, 'Referência primária')
 
+  if (params.operationalPurpose !== 'production_recovery' && params.operationalPurpose !== 'qa_homologation_fixture') {
+    throw new Error('Selecione a finalidade operacional da solicitação.')
+  }
+
   const { data, error } = await client.rpc('register_privileged_recovery_decision_idempotent', {
+    p_operational_purpose: params.operationalPurpose,
     p_organization_id: orgId,
     p_target_user_id: targetUserId,
     p_account_tier: params.accountTier,

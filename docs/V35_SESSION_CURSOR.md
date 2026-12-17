@@ -1,3 +1,36 @@
+## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
+
+- HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.
+- Correção candidata: classificação server-side `security_revocation` exclusivamente para `compromised_revocation / revoked_access`, sem depender de texto. A guarda ADR-0057 de ator, autorização e imutabilidade permanece intacta; a finalidade não pode ser usada no RPC de registro de recuperação nem habilitar recadastramento. Testes adicionais de negativa VIEWER/AAL1, replay, imutabilidade, supressão da elegibilidade e preservação dos fatos. Nenhum registro histórico é alterado.
+- CI do novo candidato pendente. Sem merge, migration aplicada, deploy, Auth hospedado, Gemini/Work ou PROD.
+
+---
+
+## Checkpoint Chat — PR #97, CI T21 (17/12/2026)
+
+- Commit `7aed2f1046496f52af6a5f4efc42a682fff63c5e`: 784/784 Vitest em 100 arquivos, static/frontend/onboarding PASS. Backup/restore descartável PG17 49964583046 PASS, paridade origem/destino e manifesto sanitizado publicado (artifact 17076030447); não comprova RPO/RTO produtivo.
+- Foundation 49964583062, job 154007763627, chegou a T21 e falhou na asserção positiva de belongs_to_org para member_a_user, que tinha apenas member_user_links e nenhum user_roles. Corrigida exclusivamente a fixture descartável: provar negativa sem RBAC, vincular VIEWER em A antes do reset de outra identidade e provar A permitido/B negado antes e depois. Não alterar a autorização do produto nem enfraquecer RLS. Novo CI pendente; sem merge/deploy/DEV/PROD.
+
+---
+
+## Checkpoint Chat — PR #97 MFA-R2, integração controlada (16/12/2026)
+
+- Base `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622`; candidato recebido `1de7714b902f4fb08d009c4868767217d9e9913a`, 24 arquivos, +8287/-108 após remoção de duas linhas em branco. PR aberto em draft, sem merge.
+- CI 49962737805: static/frontend/onboarding PASS. Job M05 inicialmente bloqueado pelo Docker Hub 403; repetição 154003573677 atingiu T17, reprovado por SQLSTATE esperado 42501 vs real 22023 (fator não TOTP recusado). Backup 49962737729 reprovou por ausência de auth.mfa_factors na fixture descartável, antes do restore.
+- Correção candidata: fixture de backup com metadados Auth e MASTER legado reconciliado, checks AAL1/AAL2 sem sessão e AAL2 vinculado; asserção T17 preserva rejeição. Lease verificado no verify/finish; finalidade explícita validada pelo servidor, imutável, visível à segunda aprovação; contrato legado sem finalidade fail-closed. Verificação de regressão pendente no novo CI.
+- Próximo: gates do novo HEAD do PR #97; tratar somente falhas comprovadas. Sem Sync/Push Gemini, sem Work, sem merge, sem deploy/migration/Auth real e sem PROD.
+
+---
+
+## M05 — Cadastramento Inicial e Recadastramento Autorizado de MFA `SEC-V35-MFA-ENROLL-001` / `R2` preparado em patch (`ADR-0058`, 16/12/2026)
+
+- **Microentrega ativa:** `SEC-V35-MFA-ENROLL-001-R2` — Correção residual delimitada dos achados `R1-01` a `R1-05` sobre `R1` (`MFA-01` a `MFA-08`) no cadastramento inicial e recadastramento autorizado de MFA pela interface (`M05`, requisito obrigatório V35).
+- **Base comprovada:** `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622` (`main`, CI 738 testes / 4/4 gates). Patch consolidado: `sec-v35-mfa-enroll-001.patch` (e `sec-v35-mfa-enroll-001.zip`).
+- **Escopo entregue:** migration aditiva `20261216120000_v35_m05_mfa_enrollment_governance.sql` (`MFA-01`..`MFA-06`/`MFA-08` + `R1-01`..`R1-05`), Edge Function `supabase/functions/mfa-recovery-reset/` (`MFA-04` + `R1-02`/`R1-03`), `.github/workflows/foundation-checks.yml`, serviço `src/lib/mfa-enrollment.ts`, `src/lib/master-operations-m05.ts`, `src/auth/MfaGate.tsx` (`ADR-0037` preservado + `MFA-02`/`MFA-04`/`MFA-05`/`MFA-07`), `MasterPrivacyOpsPanel.tsx` (`MFA-04`/`MFA-08` + `R1-03`..`R1-05`), aba **Equipe e Segurança** em `MasterOperations.tsx` (`MFA-06`), `ADR-0058`, testes Vitest (`784`/`100`), Node (`13/13`, sendo `9/9` em `mfa-recovery-reset`) e gate PG17 `scripts/check_privacy_recovery_pg.py` (`T16–T22`).
+- **Estado:** checks locais `VERIFICADO`; `check_sql.py` (`pglast`), execução live `postgres:17` (`m05_privacy_recovery`), deploy da Edge Function `mfa-recovery-reset`, aplicação exclusiva em DEV e homologação Auth/JWT real seguem `NÃO AVALIADO`. Sem Sync/Push, deploy DEV ou PROD; fatores `MASTER` existentes e registro QA `eb360b7e-13ea-4c2b-b6c0-53342723d65e` preservados intactos.
+
+---
+
 ## M05 — Correção Residual `SEC-V35-B4-001` preparada em patch (`ADR-0057`, 15/12/2026)
 
 - **Microentrega ativa:** `SEC-V35-B4-001` (correção residual pós-CI Run `49616534613` / Job `152799911439`).

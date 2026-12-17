@@ -33,6 +33,28 @@ CREATE TABLE IF NOT EXISTS auth.users (
   updated_at timestamptz DEFAULT now()
 );
 
+-- Metadados mínimos do Auth para ADR-0058 (exclusivamente banco descartável).
+-- Nenhum segredo, código OTP ou autenticador real é representado.
+CREATE TABLE IF NOT EXISTS auth.mfa_factors (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES auth.users(id),
+  friendly_name text,
+  factor_type text NOT NULL,
+  status text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS auth.sessions (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES auth.users(id),
+  aal text,
+  factor_id uuid,
+  not_after timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- 3. Funções essenciais do schema auth utilizadas pelas policies RLS
 CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS
 $$ SELECT NULLIF(current_setting('request.jwt.claims', true), '')::jsonb $$;

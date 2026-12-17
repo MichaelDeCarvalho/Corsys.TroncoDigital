@@ -1,3 +1,21 @@
+## M05 — Governança de Cadastramento e Recadastramento MFA `SEC-V35-MFA-ENROLL-001` / `R2` (`ADR-0058`, 16/12/2026)
+
+- **Base Git oficial:** `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622` (`main`). Patch incremental consolidado: `sec-v35-mfa-enroll-001.patch`.
+- **Controles implementados (`MFA-01` a `MFA-08` + `R1-01` a `R1-05`):**
+  - `MFA-01` / `R1-01`: `platform_staff.mfa_enrollment_status` usa default seguro `'pending_initial_enrollment'`; reconciliação de contas existentes corrigida com CTE PostgreSQL válida (`with latest_verified_totp as (select distinct on (f.user_id) ...)`) preservando os `MASTER`s atuais do DEV; trigger `BEFORE INSERT OR UPDATE` impede `INSERT`/`UPDATE` direto em `'enrolled'` ou contorno por recriação de vínculo.
+  - `MFA-02` / `MFA-03`: vinculação determinística entre identidade, `mfa_authorized_factor_id` verificado em `auth.mfa_factors` (sem ler `secret`, sem DDL/DML em `auth.*`) e sessão `AAL2` ativa em `auth.sessions` aplicada em `is_platform_staff`, `has_active_support_session`, `claim_onboarding_invite`, `list_platform_support_staff` e na conclusão `complete_my_mfa_enrollment_idempotent`.
+  - `MFA-04` / `R1-02` / `R1-03`: snapshot imutável `expected_old_factor_ids` capturado na autorização; `mfa-recovery-reset` valida claim (`claim_id`, `target_user_id`, `expected_old_factor_ids`), remove **exclusivamente** fatores presentes em `expected_old_factor_ids` (preservando fatores novos/fora de escopo), chama `verify_mfa_recovery_factor_reset_claim` antes de cada `deleteFactor` (abortando com `409` se revogada/expirada em voo), e `finish_mfa_recovery_factor_reset` impõe `deleted_factor_ids <@ expected_old_factor_ids` (`42501`) + 0 fatores antigos verificados + 0 sessões `AAL2` ativas. Interrupções em `in_progress` ou `failed_retryable` são recuperáveis de forma auditada por `MASTER/AAL2` via `reconcile_mfa_recovery_factor_reset_idempotent` (lease ativo de 2 min com `PT409`, leitura somente em `auth.*`).
+  - `MFA-05` / `R1-04`: `tenant_privileged_mfa_states` + contenção global da identidade em `private.tenant_user_mfa_gate_satisfied` bloqueia acesso em **todas** as organizações enquanto houver `recovery_pending_reenroll`, sem alterar `user_roles`/RBAC de outras organizações; `recovery_mfa_eligibility` exige papel canônico `r.code = 'ADMIN'` e bloqueia recuperação `tenant_admin` de escopo único para identidades multi-organização ou `platform_staff` ativos (`multi_org_identity_blocked`). Usuários comuns (`tenant_member`) permanecem sem regressão.
+  - `MFA-06` / `MFA-07`: `initial_provisioning` integrado na aba **Equipe e Segurança** (`MasterOperations.tsx`); limpeza de fatores `unverified` em `MfaGate.tsx` restrita à `authorization_id` ativa, com reconsulta `listFactors()` imediatamente antes de cada `unenroll()`, aborto se verificado em outro dispositivo e proibição absoluta de remover fatores `verified`.
+  - `MFA-08` / `R1-05`: `saas_access_recovery_requests.operational_purpose` nasce com default `'legacy_unclassified'` (sem mutar nenhum registro histórico), imutabilidade estrita pós-INSERT (`55000`), proibição de novo INSERT como `'legacy_unclassified'` (`22023`) e atribuição server-side determinística na criação (`'production_recovery'` ou `'qa_homologation_fixture'`); heurística textual mantida apenas como defesa complementar. Todos os registros legados não classificados (incluindo `eb360b7e-13ea-4c2b-b6c0-53342723d65e`, sem UUID hardcoded) permanecem intactos e inelegíveis (`unclassified_historical_record`).
+  - QR Code SVG local validado via `<img src="data:image/svg+xml;charset=utf-8,..." />` (sem API externa nem `dangerouslySetInnerHTML`); segredos TOTP/URIs/OTPs nunca são persistidos ou logados.
+- **Limites residuais, declaração honesta e pendências:**
+  - Conforme `ADR-0058 §3.1`, o Supabase Hosted Auth não oferece revogação server-side de sessões via Auth Admin sem o JWT do titular e o projeto proíbe DML em `auth.sessions`. A expiração simulada de `auth.sessions` no gate descartável PG17 testa apenas a lógica SQL de validação e **não** prova revogação real de sessão no Supabase Auth hospedado; em produção/DEV real, a contenção imediata ocorre na camada PostgreSQL e a transição final para `completed` é reconciliada via `reconcile_mfa_recovery_factor_reset_idempotent` após expiração/encerramento real das sessões antigas.
+  - Procedimento excepcional caso 2 `MASTER`s ativos independentes estejam indisponíveis está documentado em `ADR-0058 §3.2` (contingência formal auditada fora de banda, sem bypass automático ou em cliente).
+  - `check_sql.py` (`pglast`), execução live `postgres:17` (`T01–T22`), deploy da Edge Function `mfa-recovery-reset`, aplicação exclusiva em DEV e homologação Auth/JWT real permanecem `NÃO AVALIADO` localmente até PR/CI. Sem alteração em DEV/PROD.
+
+---
+
 ## M05 — Correção Residual `SEC-V35-B4-001`: Obrigatoriedade Incondicional de Registro Primário + Correção `T13` (`ADR-0057`, 15/12/2026)
 
 - **Base Git oficial:** `e1f587d948a71c7c254bd1441bf35b8115c219fc` (`main`). Patch incremental: `sec-v35-b4-001-residual-fix.patch`.
@@ -728,3 +746,15 @@ M04.03-C proposta: expor trilha cronológica de eventos do chamado no detalhe Ma
 - **Portabilidade integral e fronteira de isolamento (`D02` — `create_tenant_portability_export_idempotent`):**
   - Cobertura de 41 datasets do tenant autorizado (incluindo mapeamentos contábeis M03 e histórico comercial/suporte M04), filtrando estritamente `saas_support_tickets` para `ticket_scope = 'tenant'` e `saas_support_ticket_messages` para `visibility = 'customer'` (impedindo vazamento de notas internas e chamados internos Master).
   - Manifesto declara explicitamente `binary_files_included: false` para `eligible_attachments` (inventário de metadados e hashes SHA-256, distinto do download binário de objetos do Storage privado).
+
+### SEC-V35-MFA-ENROLL-001 — checkpoint PR #97
+
+Ajustes residuais candidatos: lease ativo exigido no verify/finish, finalidade obrigatória e imutável, sem classificação operacional por ausência de marcadores. A aprovação independente continua necessária. A chamada externa Auth Admin não é transação PostgreSQL; reconciliação e teste Auth/JWT reais permanecem obrigatórios. Aguardar CI, revisão e autorização de implantação DEV. Nenhum controle aprovado por ausência de teste.
+
+## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
+
+- HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.
+- Correção candidata: classificação server-side `security_revocation` exclusivamente para `compromised_revocation / revoked_access`, sem depender de texto. A guarda ADR-0057 de ator, autorização e imutabilidade permanece intacta; a finalidade não pode ser usada no RPC de registro de recuperação nem habilitar recadastramento. Testes adicionais de negativa VIEWER/AAL1, replay, imutabilidade, supressão da elegibilidade e preservação dos fatos. Nenhum registro histórico é alterado.
+- CI do novo candidato pendente. Sem merge, migration aplicada, deploy, Auth hospedado, Gemini/Work ou PROD.
+
+---

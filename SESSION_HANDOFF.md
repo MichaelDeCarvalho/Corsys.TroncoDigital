@@ -1,3 +1,40 @@
+## Checkpoint Chat — PR #97, regressão de revogação (17/12/2026)
+
+- HEAD `4027653c566348e3b8b80c61b0ee3ddb1365a95e`: backup/restore PG17 49968233479 PASS; static/frontend/onboarding PASS. Foundation 49968235401, job 154019886776, executou T21, T22 e o teste de incidente subsequente até a revogação de acesso. O RPC histórico de revogação falhou com 22023 porque o novo trigger exigia finalidade de recuperação para um registro terminal de revogação. Regressão real de compatibilidade, não falha de asserção.
+- Correção candidata: classificação server-side `security_revocation` exclusivamente para `compromised_revocation / revoked_access`, sem depender de texto. A guarda ADR-0057 de ator, autorização e imutabilidade permanece intacta; a finalidade não pode ser usada no RPC de registro de recuperação nem habilitar recadastramento. Testes adicionais de negativa VIEWER/AAL1, replay, imutabilidade, supressão da elegibilidade e preservação dos fatos. Nenhum registro histórico é alterado.
+- CI do novo candidato pendente. Sem merge, migration aplicada, deploy, Auth hospedado, Gemini/Work ou PROD.
+
+---
+
+## Checkpoint Chat — PR #97, CI T21 (17/12/2026)
+
+- Commit `7aed2f1046496f52af6a5f4efc42a682fff63c5e`: 784/784 Vitest em 100 arquivos, static/frontend/onboarding PASS. Backup/restore descartável PG17 49964583046 PASS, paridade origem/destino e manifesto sanitizado publicado (artifact 17076030447); não comprova RPO/RTO produtivo.
+- Foundation 49964583062, job 154007763627, chegou a T21 e falhou na asserção positiva de belongs_to_org para member_a_user, que tinha apenas member_user_links e nenhum user_roles. Corrigida exclusivamente a fixture descartável: provar negativa sem RBAC, vincular VIEWER em A antes do reset de outra identidade e provar A permitido/B negado antes e depois. Não alterar a autorização do produto nem enfraquecer RLS. Novo CI pendente; sem merge/deploy/DEV/PROD.
+
+---
+
+## Checkpoint Chat — PR #97 MFA-R2, integração controlada (16/12/2026)
+
+- Base `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622`; candidato recebido `1de7714b902f4fb08d009c4868767217d9e9913a`, 24 arquivos, +8287/-108 após remoção de duas linhas em branco. PR aberto em draft, sem merge.
+- CI 49962737805: static/frontend/onboarding PASS. Job M05 inicialmente bloqueado pelo Docker Hub 403; repetição 154003573677 atingiu T17, reprovado por SQLSTATE esperado 42501 vs real 22023 (fator não TOTP recusado). Backup 49962737729 reprovou por ausência de auth.mfa_factors na fixture descartável, antes do restore.
+- Correção candidata: fixture de backup com metadados Auth e MASTER legado reconciliado, checks AAL1/AAL2 sem sessão e AAL2 vinculado; asserção T17 preserva rejeição. Lease verificado no verify/finish; finalidade explícita validada pelo servidor, imutável, visível à segunda aprovação; contrato legado sem finalidade fail-closed. Verificação de regressão pendente no novo CI.
+- Próximo: gates do novo HEAD do PR #97; tratar somente falhas comprovadas. Sem Sync/Push Gemini, sem Work, sem merge, sem deploy/migration/Auth real e sem PROD.
+
+---
+
+## M05 — Cadastramento Inicial e Recadastramento Autorizado de MFA `SEC-V35-MFA-ENROLL-001` / `R2` preparado em patch (`ADR-0058`, 16/12/2026)
+
+- **Base comprovada (GATE ZERO PASS):** `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622` (`main`). Fatores `MASTER` existentes no DEV e registro QA `eb360b7e-13ea-4c2b-b6c0-53342723d65e` intactos; sem Sync/Push, deploy, apply DEV ou acesso PROD.
+- **Pacote incremental consolidado (`MFA-01` a `MFA-08` + `R1-01` a `R1-05`):** `sec-v35-mfa-enroll-001.patch` (e `sec-v35-mfa-enroll-001.zip`) contendo:
+  - `supabase/migrations/20261216120000_v35_m05_mfa_enrollment_governance.sql` (CTE SQL válida `R1-01`, snapshot imutável `expected_old_factor_ids` `R1-02`, `claim_id`/lease 2 min + `verify_mfa_recovery_factor_reset_claim` + `reconcile_mfa_recovery_factor_reset_idempotent` `R1-03`, contenção global da identidade + bloqueio `multi_org_identity_blocked` + papel canônico `ADMIN` `R1-04`, `operational_purpose` default `'legacy_unclassified'` imutável `R1-05`);
+  - `supabase/functions/mfa-recovery-reset/` (`cors.mjs`, `handler.mjs`, `index.ts`, `handler.node-check.mjs`) e `.github/workflows/foundation-checks.yml`;
+  - `src/lib/mfa-enrollment.ts`, `src/lib/mfa-enrollment.test.ts`, `src/lib/master-operations-m05.ts`, `src/auth/MfaGate.tsx`, `src/auth/MfaGate.test.tsx`, `src/styles.css`, `src/components/MasterPrivacyOpsPanel.tsx`, `src/components/MasterPrivacyOpsPanel.test.tsx`, `src/components/MasterOperations.tsx`, `src/components/MasterOperations.test.tsx`, `src/App.test.tsx`;
+  - `scripts/check_privacy_recovery_pg.py` (`--self-test-extract` com guarda contra `FROM LATERAL` + cenários `T16–T22` cobrindo `MFA-01`..`MFA-08`, `R1-01`..`R1-05` e concorrência real em 2 conexões `psql`);
+  - `docs/adr/0058-mfa-enrollment-and-authorized-recovery-governance.md` e atualização sincronizada de `PROJECT_CONTEXT.md`, `CURRENT_ARCHITECTURE.md`, `SECURITY_REGISTER.md`, `SESSION_HANDOFF.md` e `docs/V35_SESSION_CURSOR.md`.
+- **Evidências:** `VERIFICADO` localmente: `node --test` Edge Functions (`13/13`, sendo `9/9` em `mfa-recovery-reset`), `check_privacy_recovery_pg.py --self-test-extract`, `check_v35_preservation.py`, Vitest completo (`100` arquivos / `784` testes), `typecheck`, lint, `vite build` e `git apply --check` sobre `b5e87a191e8d39d6ecd32e76dd59a8ceb3abd622`. `NÃO AVALIADO` localmente (aguarda Chat/PR e CI): `check_sql.py` (`pglast`), execução live `postgres:17` (`m05_privacy_recovery`, `T01–T22` — com nota explícita de que expiração de `auth.sessions` em PG17 não prova revogação real no Supabase Auth), aplicação exclusiva em DEV, deploy de `mfa-recovery-reset` e homologação Auth/JWT real.
+
+---
+
 ## M05 — Correção Residual `SEC-V35-B4-001` preparada em patch (`ADR-0057`, 15/12/2026)
 
 - **Base comprovada (GATE ZERO PASS):** `e1f587d948a71c7c254bd1441bf35b8115c219fc` (`main`; 688/688 arquivos rastreados SHA-256 idênticos). Exclusão anterior de `lote-1a.patch` diagnosticada como efeito do padrão `/*.patch` em `.gitignore` no Sync do AI Studio (sem restauração nem remoção adicional no patch). Sem Sync/Push, deploy, apply DEV ou acesso PROD.

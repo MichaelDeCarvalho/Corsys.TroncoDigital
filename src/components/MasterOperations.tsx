@@ -27,6 +27,15 @@ import {
   endMasterSupportSession,
   type ActiveMasterSupportSession,
 } from '../lib/master-support-sessions'
+import {
+  authorizeMfaEnrollment,
+  formatAuthorizationExpiration,
+  listPlatformStaffMfaGovernance,
+  provisionPlatformStaff,
+  revokeMfaEnrollmentAuthorization,
+  type PlatformStaffMfaRow,
+  type PlatformStaffRole,
+} from '../lib/mfa-enrollment'
 
 export function MasterOperations({ client, initialTicketOrganizationId = '' }: { client: SupabaseClient; initialTicketOrganizationId?: string }) {
   const [activeTab, setActiveTab] = useState<'tickets' | 'health' | 'support' | 'team' | 'audit' | 'privacy'>('tickets')
@@ -249,6 +258,120 @@ export function MasterOperations({ client, initialTicketOrganizationId = '' }: {
     } finally {
       commandBusy.current = false
       setSessionPending(false)
+    }
+  }
+
+  // MFA-06: Team & Initial MFA Provisioning Governance State (reuses existing Equipe e Segurança tab)
+  const [teamStaff, setTeamStaff] = useState<PlatformStaffMfaRow[]>([])
+  const [teamLoading, setTeamLoading] = useState(false)
+  const [teamBusy, setTeamBusy] = useState('')
+  const [teamError, setTeamError] = useState('')
+  const [teamFeedback, setTeamFeedback] = useState('')
+  const [teamRevision, setTeamRevision] = useState(0)
+  const [teamCurrentUserId, setTeamCurrentUserId] = useState<string | null>(null)
+
+  const [newStaffUserId, setNewStaffUserId] = useState('')
+  const [newStaffRole, setNewStaffRole] = useState<PlatformStaffRole>('SUPPORT')
+  const [newStaffNotes, setNewStaffNotes] = useState('')
+
+  const [initAuthUserId, setInitAuthUserId] = useState<string | null>(null)
+  const [initAuthHours, setInitAuthHours] = useState('24')
+  const [initAuthNotes, setInitAuthNotes] = useState('')
+
+  const [revokeAuthId, setRevokeAuthId] = useState<string | null>(null)
+  const [revokeReason, setRevokeReason] = useState('')
+
+  useEffect(() => {
+    if (activeTab !== 'team' || typeof client?.rpc !== 'function') return
+    let live = true
+    setTeamLoading(true)
+    setTeamError('')
+    if (typeof client?.auth?.getUser === 'function') {
+      void client.auth.getUser()
+        .then(res => { if (live) setTeamCurrentUserId(res?.data?.user?.id ?? null) })
+        .catch(() => { if (live) setTeamCurrentUserId(null) })
+    }
+    listPlatformStaffMfaGovernance(client)
+      .then(rows => {
+        if (!live) return
+        setTeamStaff(rows)
+        setTeamLoading(false)
+      })
+      .catch((err: unknown) => {
+        if (!live) return
+        setTeamError(err instanceof Error ? err.message : 'Não foi possível consultar a equipe operacional (requer MASTER AAL2).')
+        setTeamLoading(false)
+      })
+    return () => { live = false }
+  }, [client, activeTab, teamRevision])
+
+  async function handleProvisionStaff(e: React.FormEvent) {
+    e.preventDefault()
+    if (teamBusy) return
+    setTeamBusy('provision')
+    setTeamError('')
+    setTeamFeedback('')
+    try {
+      await provisionPlatformStaff(client, {
+        targetUserId: newStaffUserId,
+        role: newStaffRole,
+        notes: newStaffNotes,
+      })
+      setNewStaffUserId('')
+      setNewStaffNotes('')
+      setTeamFeedback('Operador provisionado em estado seguro pending_initial_enrollment. Autorize o cadastramento inicial de MFA para liberar o primeiro acesso.')
+      setTeamRevision(v => v + 1)
+    } catch (err: unknown) {
+      setTeamError(err instanceof Error ? err.message : 'Falha ao provisionar novo operador da plataforma.')
+    } finally {
+      setTeamBusy('')
+    }
+  }
+
+  async function handleAuthorizeInitialMfa(e: React.FormEvent) {
+    e.preventDefault()
+    if (teamBusy || !initAuthUserId) return
+    setTeamBusy('init-auth')
+    setTeamError('')
+    setTeamFeedback('')
+    try {
+      await authorizeMfaEnrollment(client, {
+        targetUserId: initAuthUserId,
+        flowKind: 'initial_provisioning',
+        recoveryRequestId: null,
+        expiresHours: Number(initAuthHours) || 24,
+        notes: initAuthNotes,
+      })
+      setInitAuthUserId(null)
+      setInitAuthNotes('')
+      setTeamFeedback('Autorização temporária de cadastramento inicial de MFA emitida para o operador.')
+      setTeamRevision(v => v + 1)
+    } catch (err: unknown) {
+      setTeamError(err instanceof Error ? err.message : 'Falha ao autorizar cadastramento inicial de MFA.')
+    } finally {
+      setTeamBusy('')
+    }
+  }
+
+  async function handleRevokeInitialMfa(e: React.FormEvent) {
+    e.preventDefault()
+    if (teamBusy || !revokeAuthId) return
+    setTeamBusy('revoke-auth')
+    setTeamError('')
+    setTeamFeedback('')
+    try {
+      await revokeMfaEnrollmentAuthorization(client, {
+        authorizationId: revokeAuthId,
+        reason: revokeReason,
+      })
+      setRevokeAuthId(null)
+      setRevokeReason('')
+      setTeamFeedback('Autorização de cadastramento MFA revogada com auditoria.')
+      setTeamRevision(v => v + 1)
+    } catch (err: unknown) {
+      setTeamError(err instanceof Error ? err.message : 'Falha ao revogar autorização MFA.')
+    } finally {
+      setTeamBusy('')
     }
   }
 
@@ -635,19 +758,33 @@ export function MasterOperations({ client, initialTicketOrganizationId = '' }: {
         </section>
       )}
 
-      {/* Tab 4: Equipe e Segurança (Painel de Governança) */}
+      {/* Tab 4: Equipe e Segurança (Painel de Governança e Provisionamento MFA Inicial - MFA-06) */}
       {activeTab === 'team' && (
-        <section className="panel space-y-4">
+        <section className="panel space-y-4" data-testid="master-team-mfa-governance">
           <div className="section-title">
             <h3 className="flex items-center gap-2">
               <Users size={18} aria-hidden="true" />
               Equipe da Plataforma e Diretrizes de Controle de Acesso
             </h3>
-            <span className="pill text-xs">Governança</span>
+            <div className="flex items-center gap-2">
+              <span className="pill text-xs">Governança</span>
+              {typeof client?.rpc === 'function' && (
+                <button
+                  type="button"
+                  className="secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs"
+                  disabled={teamLoading}
+                  onClick={() => setTeamRevision(v => v + 1)}
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  Atualizar equipe
+                </button>
+              )}
+            </div>
           </div>
           <p className="subtle text-xs">
             A concessão de papéis da plataforma é gerenciada exclusivamente pelo banco de dados através de funções
-            administrativas com exigência compulsória de MFA (AAL2).
+            administrativas com exigência compulsória de MFA (AAL2). Novos operadores iniciam bloqueados em{' '}
+            <code>pending_initial_enrollment</code> até receberem autorização temporária e concluírem o cadastro TOTP em AAL2.
           </p>
 
           <div className="border rounded-md p-4 bg-slate-50 space-y-2">
@@ -660,6 +797,217 @@ export function MasterOperations({ client, initialTicketOrganizationId = '' }: {
               Nenhum papel administrativo possui acesso irrestrito às contas bancárias ou credenciais privadas dos tenants.
             </p>
           </div>
+
+          {teamError && (
+            <p role="alert" className="p-3 rounded-md bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+              {teamError}
+            </p>
+          )}
+          {teamFeedback && (
+            <p role="status" className="p-3 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+              {teamFeedback}
+            </p>
+          )}
+
+          {typeof client?.rpc === 'function' && (
+            <>
+              <form
+                onSubmit={handleProvisionStaff}
+                className="border rounded-md p-4 bg-white space-y-3 text-xs"
+                aria-label="Provisionar operador da plataforma"
+              >
+                <strong className="text-slate-900 text-sm block">
+                  Provisionar Novo Operador (estado seguro pending_initial_enrollment)
+                </strong>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="team-new-staff-uuid">UUID do usuário (Auth)</label>
+                    <input
+                      id="team-new-staff-uuid"
+                      value={newStaffUserId}
+                      onChange={e => setNewStaffUserId(e.target.value)}
+                      placeholder="00000000-0000-0000-0000-000000000000"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="team-new-staff-role">Papel operacional</label>
+                    <select
+                      id="team-new-staff-role"
+                      value={newStaffRole}
+                      onChange={e => setNewStaffRole(e.target.value as PlatformStaffRole)}
+                    >
+                      <option value="SUPPORT">SUPPORT</option>
+                      <option value="BILLING">BILLING</option>
+                      <option value="MASTER">MASTER</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="team-new-staff-notes">Justificativa sanitizada</label>
+                    <input
+                      id="team-new-staff-notes"
+                      value={newStaffNotes}
+                      onChange={e => setNewStaffNotes(e.target.value)}
+                      placeholder="Mín. 5 caracteres (sem segredos/CPF)"
+                      required
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="primary px-3 py-1.5 text-xs" disabled={teamBusy !== ''}>
+                  {teamBusy === 'provision' ? 'Provisionando…' : 'Provisionar operador (MFA pendente)'}
+                </button>
+              </form>
+
+              <div className="space-y-2 text-xs">
+                <strong className="text-slate-900 text-sm block">
+                  Operadores da Plataforma e Governança MFA Inicial
+                </strong>
+                {teamLoading ? (
+                  <p role="status" className="text-slate-500 py-2">Consultando equipe operacional…</p>
+                ) : teamStaff.length === 0 ? (
+                  <p className="text-slate-500">Nenhum operador retornado para esta sessão.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {teamStaff.map(member => {
+                      const isSelf = Boolean(teamCurrentUserId && teamCurrentUserId === member.user_id)
+                      const canAuthorizeInitial =
+                        member.active
+                        && member.mfa_enrollment_status === 'pending_initial_enrollment'
+                        && !member.active_authorization
+                        && !isSelf
+                      return (
+                        <div key={member.user_id} className="p-3 rounded border border-slate-200 bg-white space-y-2">
+                          <div className="flex justify-between items-center flex-wrap gap-2">
+                            <span>
+                              <strong>{member.role}</strong> · <code>{member.user_id}</code> ·{' '}
+                              {member.active ? 'Ativo' : 'Inativo'}
+                            </span>
+                            <span>
+                              MFA: <strong>{member.mfa_enrollment_status}</strong> ·{' '}
+                              {member.has_bound_verified_factor ? 'Fator verificado vinculado' : 'Sem fator vinculado'}
+                            </span>
+                          </div>
+                          {member.active_authorization && (
+                            <div className="text-slate-600">
+                              Autorização ativa ({member.active_authorization.flow_kind}) válida até{' '}
+                              {formatAuthorizationExpiration(member.active_authorization.expires_at)}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {canAuthorizeInitial && (
+                              <button
+                                type="button"
+                                className="secondary px-2.5 py-1 text-xs"
+                                disabled={teamBusy !== ''}
+                                onClick={() => {
+                                  setInitAuthUserId(member.user_id)
+                                  setInitAuthHours('24')
+                                  setInitAuthNotes('')
+                                  setRevokeAuthId(null)
+                                  setTeamError('')
+                                }}
+                              >
+                                Autorizar cadastramento inicial MFA
+                              </button>
+                            )}
+                            {member.active_authorization && !isSelf && (
+                              <button
+                                type="button"
+                                className="secondary px-2.5 py-1 text-xs"
+                                disabled={teamBusy !== ''}
+                                onClick={() => {
+                                  setRevokeAuthId(member.active_authorization!.id)
+                                  setRevokeReason('')
+                                  setInitAuthUserId(null)
+                                  setTeamError('')
+                                }}
+                              >
+                                Revogar autorização MFA
+                              </button>
+                            )}
+                          </div>
+
+                          {initAuthUserId === member.user_id && (
+                            <form
+                              onSubmit={handleAuthorizeInitialMfa}
+                              className="p-2.5 rounded border border-emerald-200 bg-emerald-50/40 grid grid-cols-1 md:grid-cols-4 gap-2"
+                              data-testid="mfa-initial-authorize-form"
+                            >
+                              <div>
+                                <label htmlFor="team-mfa-init-ttl">Prazo (horas, 1-168)</label>
+                                <input
+                                  id="team-mfa-init-ttl"
+                                  type="number"
+                                  min={1}
+                                  max={168}
+                                  value={initAuthHours}
+                                  onChange={e => setInitAuthHours(e.target.value)}
+                                  required
+                                />
+                              </div>
+                              <div className="md:col-span-2">
+                                <label htmlFor="team-mfa-init-notes">Justificativa sanitizada do provisionamento inicial</label>
+                                <input
+                                  id="team-mfa-init-notes"
+                                  value={initAuthNotes}
+                                  onChange={e => setInitAuthNotes(e.target.value)}
+                                  placeholder="Mín. 5 caracteres (sem segredos/CPF)"
+                                  required
+                                />
+                              </div>
+                              <div className="flex items-end gap-2">
+                                <button type="submit" className="primary px-2 py-1 text-xs" disabled={teamBusy !== ''}>
+                                  Confirmar autorização inicial
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary px-2 py-1 text-xs"
+                                  onClick={() => setInitAuthUserId(null)}
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            </form>
+                          )}
+
+                          {member.active_authorization && revokeAuthId === member.active_authorization.id && (
+                            <form
+                              onSubmit={handleRevokeInitialMfa}
+                              className="p-2.5 rounded border border-rose-200 bg-rose-50/40 grid grid-cols-1 md:grid-cols-4 gap-2"
+                              data-testid="mfa-revoke-auth-form"
+                            >
+                              <div className="md:col-span-3">
+                                <label htmlFor="team-mfa-revoke-reason">Motivo sanitizado da revogação</label>
+                                <input
+                                  id="team-mfa-revoke-reason"
+                                  value={revokeReason}
+                                  onChange={e => setRevokeReason(e.target.value)}
+                                  placeholder="Mín. 5 caracteres (sem segredos/CPF)"
+                                  required
+                                />
+                              </div>
+                              <div className="flex items-end gap-2">
+                                <button type="submit" className="primary px-2 py-1 text-xs" disabled={teamBusy !== ''}>
+                                  Confirmar revogação
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary px-2 py-1 text-xs"
+                                  onClick={() => setRevokeAuthId(null)}
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            </form>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </section>
       )}
 
