@@ -44,13 +44,42 @@ jobs:
           set -euo pipefail
           umask 077
 
+          PROJECT_ID="$(node -e '
+            const fs = require("node:fs");
+            const toml = fs.readFileSync("supabase/config.toml", "utf8");
+            const m = toml.match(/^\s*project_id\s*=\s*"([^"]+)"/m);
+            if (!m || !m[1]) process.exit(1);
+            process.stdout.write(m[1].trim());
+          ')"
+          if [[ "${PROJECT_ID}" != "corsys-tronco-digital-dev" ]]; then
+            echo "ERROR: Unexpected local Supabase project_id: ${PROJECT_ID}" >&2
+            exit 1
+          fi
+
           TRIAL_DIR="$(mktemp -d /tmp/corsys_mfa_ci_XXXXXX)"
+          DB_START_LOG="${TRIAL_DIR}/db-start.log"
+          MIGRATE_LOG="${TRIAL_DIR}/migrate.log"
+          STOP_LOG="${TRIAL_DIR}/db-stop.log"
           START_LOG="${TRIAL_DIR}/start.log"
           STATUS_ENV="${TRIAL_DIR}/status.env"
           EXPORTS_SH="${TRIAL_DIR}/exports.sh"
           FUNC_ENV="${TRIAL_DIR}/functions.env"
           FUNC_LOG="${TRIAL_DIR}/functions.log"
           FUNC_PID=""
+
+          emit_sanitized_log() {
+            local log_path="$1"
+            node -e '
+              const fs = require("node:fs");
+              const raw = fs.readFileSync(process.argv[1], "utf8");
+              const safe = raw
+                .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [REDACTED]")
+                .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_JWT]")
+                .replace(/(postgres(?:ql)?:\/\/[^:\s/@]+:)[^@\s]+(@)/gi, "$1[REDACTED]$2")
+                .replace(/((?:anon|service_role|publishable|secret|jwt)[^:=\n]{0,20}[:=]\s*)([^\s\n]+)/gi, "$1[REDACTED]");
+              process.stderr.write(safe.split(/\r?\n/).slice(-40).join("\n") + "\n");
+            ' "${log_path}"
+          }
 
           cleanup_local_process() {
             if [[ -n "${FUNC_PID}" ]] && kill -0 "${FUNC_PID}" 2>/dev/null; then
@@ -63,19 +92,69 @@ jobs:
 
           printf 'MFA_RECOVERY_APP_ORIGIN=%s\n' "${MFA_RECOVERY_APP_ORIGIN}" > "${FUNC_ENV}"
 
-          echo "=== [1/4] Starting disposable local Supabase stack (PostgreSQL 17, GoTrue, PostgREST, Edge Runtime) ==="
+          echo "=== [1/4] Initializing disposable local PostgreSQL with platform rls_auto_enable(), applying migrations, and starting stack ==="
+          if ! SUPABASE_DB_MIGRATIONS_ENABLED=false npx --prefix dev-gate supabase db start > "${DB_START_LOG}" 2>&1; then
+            echo "ERROR: supabase db start failed. Emitting sanitized diagnostics:" >&2
+            emit_sanitized_log "${DB_START_LOG}"
+            exit 1
+          fi
+          rm -f "${DB_START_LOG}"
+
+          # Authentic Supabase Cloud platform event trigger prerequisite for
+          # 20261002202518_harden_anonymous_rpc_permissions.sql:17 (absent in local postgres image).
+          docker exec -i "supabase_db_${PROJECT_ID}" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE OR REPLACE FUNCTION public.rls_auto_enable()
+          RETURNS event_trigger
+          LANGUAGE plpgsql
+          SECURITY DEFINER
+          SET search_path = 'pg_catalog'
+          AS $$
+          DECLARE
+            cmd record;
+          BEGIN
+            FOR cmd IN
+              SELECT * FROM pg_event_trigger_ddl_commands()
+              WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+                AND object_type IN ('table', 'partitioned table')
+            LOOP
+              IF cmd.schema_name = 'public' THEN
+                EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY;', cmd.object_identity);
+              END IF;
+            END LOOP;
+          END;
+          $$;
+
+          ALTER FUNCTION public.rls_auto_enable() OWNER TO postgres;
+
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_event_trigger WHERE evtname = 'ensure_rls') THEN
+              CREATE EVENT TRIGGER ensure_rls
+                ON ddl_command_end
+                WHEN TAG IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+                EXECUTE FUNCTION public.rls_auto_enable();
+            END IF;
+          END $$;
+          SQL
+
+          if ! npx --prefix dev-gate supabase migration up --local > "${MIGRATE_LOG}" 2>&1; then
+            echo "ERROR: supabase migration up --local failed. Emitting sanitized diagnostics:" >&2
+            emit_sanitized_log "${MIGRATE_LOG}"
+            exit 1
+          fi
+          rm -f "${MIGRATE_LOG}"
+
+          # Preserve the migrated local database volume across stack start.
+          if ! npx --prefix dev-gate supabase stop > "${STOP_LOG}" 2>&1; then
+            echo "ERROR: supabase stop (preserving migrated volume) failed. Emitting sanitized diagnostics:" >&2
+            emit_sanitized_log "${STOP_LOG}"
+            exit 1
+          fi
+          rm -f "${STOP_LOG}"
+
           if ! npx --prefix dev-gate supabase start --exclude studio,imgproxy,logflare,vector,supavisor,mailpit > "${START_LOG}" 2>&1; then
             echo "ERROR: supabase start failed. Emitting sanitized diagnostics:" >&2
-            node -e '
-              const fs = require("node:fs");
-              const raw = fs.readFileSync(process.argv[1], "utf8");
-              const safe = raw
-                .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [REDACTED]")
-                .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_JWT]")
-                .replace(/(postgres(?:ql)?:\/\/[^:\s/@]+:)[^@\s]+(@)/gi, "$1[REDACTED]$2")
-                .replace(/((?:anon|service_role|publishable|secret|jwt)[^:=\n]{0,20}[:=]\s*)([^\s\n]+)/gi, "$1[REDACTED]");
-              process.stderr.write(safe.split(/\r?\n/).slice(-40).join("\n") + "\n");
-            ' "${START_LOG}"
+            emit_sanitized_log "${START_LOG}"
             exit 1
           fi
           rm -f "${START_LOG}"
