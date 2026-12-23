@@ -153,7 +153,9 @@ jobs:
           fi
           rm -f "${STOP_LOG}"
 
-          if ! npx --prefix dev-gate supabase start --exclude studio,imgproxy,logflare,vector,supavisor,mailpit > "${START_LOG}" 2>&1; then
+          # Disposable CI override: enable GoTrue email login (GOTRUE_EXTERNAL_EMAIL_ENABLED=true)
+          # for Auth Admin ephemeral users while preserving [auth].enable_signup=false (GOTRUE_DISABLE_SIGNUP=true).
+          if ! SUPABASE_AUTH_EMAIL_ENABLE_SIGNUP=true npx --prefix dev-gate supabase start --exclude studio,imgproxy,logflare,vector,supavisor,mailpit > "${START_LOG}" 2>&1; then
             echo "ERROR: supabase start failed. Emitting sanitized diagnostics:" >&2
             emit_sanitized_log "${START_LOG}"
             exit 1
