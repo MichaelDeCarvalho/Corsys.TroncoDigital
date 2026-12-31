@@ -36,6 +36,26 @@ def parse_env_example_keys(env_path: Path) -> list[str]:
     return sorted(set(keys))
 
 
+def _validate_non_negative_durations_ms(raw_durations: object) -> dict[str, int]:
+    if not isinstance(raw_durations, dict):
+        raise ValueError("Invalid trial telemetry: durations_ms must be a JSON object")
+    validated: dict[str, int] = {}
+    for raw_key, raw_val in raw_durations.items():
+        key = str(raw_key)
+        if isinstance(raw_val, bool):
+            raise ValueError(f"Invalid duration_ms for '{key}': boolean is not allowed")
+        if isinstance(raw_val, float):
+            raise ValueError(f"Invalid duration_ms for '{key}': float is not allowed")
+        try:
+            duration = int(raw_val)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid duration_ms for '{key}': expected integer milliseconds") from exc
+        if duration < 0:
+            raise ValueError(f"Invalid duration_ms for '{key}': negative duration ({duration} ms) is not allowed")
+        validated[key] = duration
+    return validated
+
+
 def build_backup_manifest(root: Path = ROOT, trial_report_path: Path | None = None) -> dict:
     migrations = sorted((root / "supabase/migrations").glob("*.sql"))
     env_keys = parse_env_example_keys(root / ".env.example")
@@ -97,6 +117,7 @@ def build_backup_manifest(root: Path = ROOT, trial_report_path: Path | None = No
 
     if trial_report_path is not None:
         raw_trial = json.loads(trial_report_path.read_text(encoding="utf-8"))
+        durations_ms = _validate_non_negative_durations_ms(raw_trial.get("durations_ms", {}))
         manifest["disposable_trial_evidence"] = {
             "execution_environment": str(raw_trial.get("execution_environment", "disposable_pg17_ci")),
             "production_rpo_rto_proven": False,
@@ -113,9 +134,7 @@ def build_backup_manifest(root: Path = ROOT, trial_report_path: Path | None = No
             "source_vs_restore_diff_zero": bool(raw_trial["source_vs_restore_diff_zero"]),
             "verification_checks_pass": bool(raw_trial["verification_checks_pass"]),
             "selective_recovery_pass": bool(raw_trial["selective_recovery_pass"]),
-            "durations_ms": {
-                str(k): int(v) for k, v in dict(raw_trial.get("durations_ms", {})).items()
-            },
+            "durations_ms": durations_ms,
         }
 
     serialized = json.dumps(manifest, sort_keys=True)
@@ -170,6 +189,36 @@ def self_test() -> None:
         assert enriched["disposable_trial_evidence"]["raw_dump_published"] is False
         assert enriched["disposable_trial_evidence"]["decrypted_sha256_match"] is True
         assert enriched["disposable_trial_evidence"]["selective_recovery_pass"] is True
+
+    with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=True) as bad_tmp:
+        json.dump(
+            {
+                "execution_environment": "github_actions_disposable_pg17",
+                "source_db_name": "v35_m05_source_trial",
+                "restore_db_name": "v35_m05_restore_trial",
+                "migrations_applied": manifest["components"]["database"]["migrations_count"],
+                "dump_sha256": "a" * 64,
+                "dump_bytes": 102400,
+                "encrypted_dump_sha256": "b" * 64,
+                "encrypted_dump_bytes": 102432,
+                "encryption_cipher": "AES-256-CBC-PBKDF2",
+                "decrypted_sha256_match": True,
+                "source_vs_restore_diff_zero": True,
+                "verification_checks_pass": True,
+                "selective_recovery_pass": True,
+                "durations_ms": {
+                    "selective_single_tenant_recovery_ms": -279,
+                },
+            },
+            bad_tmp,
+        )
+        bad_tmp.flush()
+        try:
+            build_backup_manifest(trial_report_path=Path(bad_tmp.name))
+        except ValueError as exc:
+            assert "negative duration" in str(exc).lower()
+        else:
+            raise AssertionError("Expected ValueError for negative duration_ms")
 
     print("BACKUP_MANIFEST_SELF_TEST_PASS:", manifest["manifest_sha256"])
 
