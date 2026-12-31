@@ -57,7 +57,11 @@ jobs:
           set -euo pipefail
           umask 077
 
-          TRIAL_START_MS="$(date +%s%3N)"
+          monotonic_ms() {
+            python3 -c 'import time; print(time.monotonic_ns() // 1_000_000)'
+          }
+
+          TRIAL_START_MS="$(monotonic_ms)"
           TRIAL_DIR="$(mktemp -d /tmp/corsys_v35_m0502_ci_XXXXXX)"
           MANIFEST_OUT="/tmp/v35_m0502_sanitized_manifest.json"
 
@@ -74,7 +78,7 @@ jobs:
           python3 scripts/v35_m05_backup_manifest.py --self-test
 
           echo "=== [1/11] Criando bancos fictícios distintos de origem e destino ==="
-          T0="$(date +%s%3N)"
+          T0="$(monotonic_ms)"
           createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$SRC_DB"
           createdb -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" "$DST_DB"
           # Minimal managed Storage prerequisites for the real V35 migration, disposable source only.
@@ -84,19 +88,19 @@ jobs:
           create table storage.objects(bucket_id text not null, name text not null);
           alter table storage.objects enable row level security;
           SQL
-          CREATE_DBS_MS="$(( $(date +%s%3N) - T0 ))"
+          CREATE_DBS_MS="$(( $(monotonic_ms) - T0 ))"
 
           SRC_CONN="postgresql://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${SRC_DB}"
           DST_CONN="postgresql://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${DST_DB}"
           DUMP_FILE="${TRIAL_DIR}/v35_m05_trial.dump"
 
           echo "=== [2-7/11] Executando preparação, seed, backup, restore em destino vazio, contagens/centavos/FK e isolamento A/B ==="
-          T0="$(date +%s%3N)"
+          T0="$(monotonic_ms)"
           OUTPUT_DIR="$TRIAL_DIR" ./scripts/run_v35_m05_backup_restore_trial.sh "$SRC_CONN" "$DST_CONN" "$DUMP_FILE"
-          RUNNER_TOTAL_MS="$(( $(date +%s%3N) - T0 ))"
+          RUNNER_TOTAL_MS="$(( $(monotonic_ms) - T0 ))"
 
           echo "=== [4/11] Verificando criptografia AES-256 e integridade SHA-256 do backup ==="
-          T0="$(date +%s%3N)"
+          T0="$(monotonic_ms)"
           DUMP_SHA256="$(sha256sum "$DUMP_FILE" | awk '{print $1}')"
           DUMP_BYTES="$(stat -c '%s' "$DUMP_FILE")"
           EPHEMERAL_KEY_FILE="${TRIAL_DIR}/ephemeral.key"
@@ -122,20 +126,20 @@ jobs:
             echo "ERRO CRÍTICO: Falha de integridade SHA-256 após descriptografia!" >&2
             exit 1
           fi
-          CRYPTO_VERIFY_MS="$(( $(date +%s%3N) - T0 ))"
+          CRYPTO_VERIFY_MS="$(( $(monotonic_ms) - T0 ))"
 
           echo "=== [8/11] Executando recuperação seletiva da Loja A sem sobrescrever Loja B (origem e destino) ==="
-          T0="$(date +%s%3N)"
+          T0="$(monotonic_ms)"
           SELECTIVE_SRC_LOG="${TRIAL_DIR}/selective_recovery_source.log"
           SELECTIVE_DST_LOG="${TRIAL_DIR}/selective_recovery_restore.log"
           psql "$SRC_CONN" -X -v ON_ERROR_STOP=1 -f scripts/v35_m05_single_tenant_recovery_check.sql > "$SELECTIVE_SRC_LOG" 2>&1
           psql "$DST_CONN" -X -v ON_ERROR_STOP=1 -f scripts/v35_m05_single_tenant_recovery_check.sql > "$SELECTIVE_DST_LOG" 2>&1
           grep -q "SELECTIVE_TENANT_RECOVERY_PASS" "$SELECTIVE_SRC_LOG"
           grep -q "SELECTIVE_TENANT_RECOVERY_PASS" "$SELECTIVE_DST_LOG"
-          SELECTIVE_RECOVERY_MS="$(( $(date +%s%3N) - T0 ))"
+          SELECTIVE_RECOVERY_MS="$(( $(monotonic_ms) - T0 ))"
 
           echo "=== [9-10/11] Medindo duração real das etapas e gerando manifesto sanitizado ==="
-          TOTAL_TRIAL_MS="$(( $(date +%s%3N) - TRIAL_START_MS ))"
+          TOTAL_TRIAL_MS="$(( $(monotonic_ms) - TRIAL_START_MS ))"
           MIGRATIONS_COUNT="$(ls -1 supabase/migrations/*.sql | wc -l | tr -d ' ')"
           TRIAL_REPORT_JSON="${TRIAL_DIR}/trial_telemetry.json"
 
